@@ -61,7 +61,7 @@ when ODIN_ARCH == .amd64 {
             movdqu [%rsp + 128], %xmm7
             movdqu [%rsp + 144], %xmm6
 
-            #byte 0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00
+            mov %rax, [%gs: 0x30]
             mov %r8,  [%rax + 0x08]
             mov %r9,  [%rax + 0x10]
             mov %r10, [%rax + 0x1478]

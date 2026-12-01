@@ -15,7 +15,7 @@ This technical document details the low-level hardware mechanics, inline assembl
 ├───────────────────┬──────────────────────────┬──────────────────────────────────────────┤
 │ Architecture      │ Target Devices           │ Frame Footprint & Preservation           │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
-│ 1. AMD64 (x86-64) │ Intel / AMD Desktops,    │ Win64: 240B (8 GPRs + RET + XMM6..15)    │
+│ 1. AMD64 (x86-64) │ Intel / AMD Desktops,    │ Win64: 272B (8 GPRs + RET + XMM6..15+TEB)│
 │                   │ Servers, Steam Deck      │ SysV:   64B (6 GPRs + RET + Pad)         │
 │                   │                          │ Self-ID: %r12                            │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
@@ -106,12 +106,12 @@ When switching between fibers:
 
 ### D. Symbolic Resume Label Capture Across Architectures
 Because Odin inlines `asm(...)` templates directly into calling procedures (`wait_steps`, `scheduler_step`), no `call`/`bl`/`jal` instruction is emitted at the call site. To resume cleanly at the end of the template when switched back in, all three architectures capture the address of the trailing `.switch_done:` label using high-level symbolic instructions:
-* **AMD64 (`asm_amd64.odin`)**: `lea %rax, [.switch_done]; push %rax` pushes the RIP-relative resume address onto the stack (`0` `#byte` directives across the entire file).
+* **AMD64 (`asm_amd64.odin`)**: `lea %rax, [.switch_done]; push %rax` pushes the RIP-relative resume address onto the stack, and Windows x64 loads the TEB self-pointer natively via `mov %rax, [%gs: 0x30]` (`0` `#byte` directives across the entire file).
 * **ARM64 (`asm_arm64.odin`)**: `adr %x30, .switch_done` loads the PC-relative address of `.switch_done:` into `%x30` (LR) before `stp %x29, %x30, #pre [%sp - 160]`, and `ldp %x29, %x30, #post [%sp + 160]` + `ret` jumps directly to `.switch_done:` on the restored fiber's stack.
 * **RISC-V 64 (`asm_riscv64.odin`)**: `lla %ra, .switch_done` expands to `auipc + addi` to load `.switch_done:` into `%ra` before `sd %ra, [%sp + 0]`, so `jalr %zero, %ra, 0` jumps directly to `.switch_done:` on the restored fiber's stack.
 
 ### E. High-Level Inline Assembly Register & Stack Extractors
-For register and stack-pointer inspection, the engine uses **100% pure high-level Odin inline assembly templates** (zero `#byte` directives across all architectures). Since Odin `dev-2026-11`, `%rsp`/`%sp` is implicitly defined on entry and live on exit, so `#preserve %rsp`/`#preserve %sp` is not needed:
+For register and stack-pointer inspection, the engine uses **100% pure high-level Odin inline assembly templates** (zero `#byte` directives across all architectures). Since Odin `dev-2026-12`, `%rsp`/`%sp` is implicitly defined on entry and live on exit, so `#preserve %rsp`/`#preserve %sp` is not needed:
 * **Fiber Self-Identity Registers**:
   ```odin
   // AMD64
@@ -133,9 +133,9 @@ For register and stack-pointer inspection, the engine uses **100% pure high-leve
 
 ### F. Compiler Safety & SSA Invariants
 Modern optimizing compilers (LLVM in Odin) perform aggressive DCE, CSE, red-zone allocation, and register caching across procedure calls. Every `fiber_context_switch` template enforces four invariants:
-1. **`#align_stack` Directive**: Required by Odin `dev-2026-11` for any template that pushes, calls, or writes `%rsp`/`%sp`; enforces stack alignment and disables SysV red-zone storage below `%rsp`.
+1. **`#align_stack` Directive**: Required by Odin `dev-2026-12` (`#8464`) for any template that pushes, calls, or writes `%rsp`/`%sp`; enforces stack alignment and disables SysV red-zone storage below `%rsp`.
 2. **`#volatile` Directive**: Prevents the backend from eliminating, duplicating, or reordering the switch.
-3. **Caller-Saved Register Clobbers**: Volatile registers are listed with `#clobber %reg` and `#clobber %flags` (while written named registers are automatically clobbered by Odin `dev-2026-11`).
+3. **Caller-Saved Register Clobbers**: Volatile registers are listed with `#clobber %reg` and `#clobber %flags` (while written named registers are automatically clobbered by Odin `dev-2026-12`).
 4. **Memory Barrier (`#clobber memory`)**: Forces LLVM to flush and reload memory state across fiber suspension points.
 
 ---
@@ -144,11 +144,12 @@ Modern optimizing compilers (LLVM in Odin) perform aggressive DCE, CSE, red-zone
 
 When a fiber is acquired from the pool, `fiber_synthesize_initial_stack` sets up a bootstrap stack frame so that the first context switch enters `fiber_trampoline_entry` cleanly:
 
-### AMD64 Windows Frame (240B)
+### AMD64 Windows Frame (272B)
 * `top - 8`: Dummy alignment pad (`RSP % 16 == 8` on entry).
 * `top - 16`: `rawptr(fiber_trampoline_entry)` (RET).
 * `top - 56`: `rawptr(fiber)` (`%r12`).
-* `top - 240`: Zeroed XMM storage.
+* `top - 112..88`: Windows TEB `StackBase`, `StackLimit`, `DeallocationStack` (+ 8B pad).
+* `top - 272`: Zeroed XMM6..XMM15 storage (160B).
 
 ### ARM64 Frame (160B)
 * `sp + 0`: `x29 = nil`, `x30 = rawptr(fiber_trampoline_entry)` (LR).

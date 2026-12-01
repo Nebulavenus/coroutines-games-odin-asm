@@ -297,8 +297,6 @@ Stack_Allocation_Mode :: enum u8 {
     Virtual_Memory_OS,  // OS-level pages with hardware PAGE_NOACCESS / PROT_NONE (Windows/Linux/macOS)
 }
 
-DEFAULT_ALLOC_MODE :: Stack_Allocation_Mode(DEFAULT_ALLOC_MODE_INT)
-
 Fiber_Pool_Config :: struct {
     stack_size:      uint,
     stacks_per_slab: int,

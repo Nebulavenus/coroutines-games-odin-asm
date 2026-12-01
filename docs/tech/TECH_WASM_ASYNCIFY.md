@@ -42,7 +42,7 @@ Unlike traditional C/C++ coroutine ports targeting the web, this implementation 
 ├───────────────────┬──────────────────────────┬──────────────────────┬────────────────────────────────────┤
 │ Architecture      │ Target Platform / OS     │ Context Switch Mode  │ Execution Context & Preservation   │
 ├───────────────────┼──────────────────────────┼──────────────────────┼────────────────────────────────────┤
-│ 1. AMD64 (x86-64) │ Windows (x64)            │ 100% High-Level asm  │ 240B Stack Frame (Win64 ABI)       │
+│ 1. AMD64 (x86-64) │ Windows (x64)            │ 100% High-Level asm  │ 272B Stack Frame (Win64 ABI + TEB) │
 │                   │ Linux / Darwin (AMD64)   │ 100% High-Level asm  │  64B Stack Frame (SysV ABI)        │
 │ 2. ARM64 (AArch64)│ macOS (Apple Silicon),   │ Hybrid asm (8 #byte) │ 160B Stack Frame (AAPCS64 ABI)     │
 │                   │ Linux ARM, Android, iOS  │                      │                                    │

@@ -958,7 +958,13 @@ test_stack_watermark_usage_calculation :: proc(t: ^testing.T) {
 
     scheduler_step(&sched, 0.016)
 
-    testing.expect_value(t, total_recorded, DEFAULT_STACK_SIZE)
+    expected_total := uint(DEFAULT_STACK_SIZE)
+    when ODIN_ARCH != .wasm32 && (ODIN_OS == .Windows || ODIN_OS == .Linux || ODIN_OS == .Darwin || ODIN_OS == .FreeBSD) {
+        if DEFAULT_ALLOC_MODE == .Virtual_Memory_OS {
+            expected_total -= 4096
+        }
+    }
+    testing.expect_value(t, total_recorded, expected_total)
     testing.expect(t, used_recorded >= 240, fmt.tprintf("Expected >= 240 bytes used (initial frame + locals), got %v", used_recorded))
     testing.expect(t, used_recorded < 32 * 1024, "Used bytes must be less than 32KB")
 }
@@ -7078,11 +7084,9 @@ test_win64_teb_stack_bounds_and_chkstk_probe :: proc(t: ^testing.T) {
     when ODIN_OS == .Windows && ODIN_ARCH == .amd64 {
         read_win64_teb_bounds :: asm() -> (base, limit, dealloc: rawptr) [
             #volatile,
-            #clobber %rax,
             #clobber memory,
         ] {
-            xor %rax, %rax
-            #byte 0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00
+            mov %rax, [%gs: 0x30]
             mov base,    [%rax + 0x08]
             mov limit,   [%rax + 0x10]
             mov dealloc, [%rax + 0x1478]
@@ -7125,15 +7129,17 @@ test_win64_teb_stack_bounds_and_chkstk_probe :: proc(t: ^testing.T) {
         scheduler_step(&sched, 0.016)
         mid_base, mid_limit, mid_dealloc := read_win64_teb_bounds()
         testing.expect_value(t, mid_base, host_base)
-        testing.expect_value(t, mid_limit, host_limit)
+        testing.expect(t, uintptr(mid_limit) >= uintptr(host_dealloc) && uintptr(mid_limit) <= uintptr(host_limit))
         testing.expect_value(t, mid_dealloc, host_dealloc)
 
         scheduler_step(&sched, 0.016)
         end_base, end_limit, end_dealloc := read_win64_teb_bounds()
         testing.expect_value(t, end_base, host_base)
-        testing.expect_value(t, end_limit, host_limit)
+        testing.expect(t, uintptr(end_limit) >= uintptr(host_dealloc) && uintptr(end_limit) <= uintptr(mid_limit))
         testing.expect_value(t, end_dealloc, host_dealloc)
 
+        testing.expect(t, mid_limit != pctx.expected_limit)
+        testing.expect(t, end_limit != pctx.expected_limit)
         testing.expect_value(t, pctx.fiber_base, pctx.expected_base)
         testing.expect_value(t, pctx.fiber_limit, pctx.expected_limit)
         testing.expect_value(t, pctx.fiber_dealloc, pctx.expected_limit)

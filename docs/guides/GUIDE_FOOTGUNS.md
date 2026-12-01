@@ -357,7 +357,7 @@ for elapsed < duration {
 ```
 
 ### How the Engine Mitigates It
-1. **Explicit Caller-Saved Vector/FP Clobbers & `#align_stack`**: In Odin `dev-2026-11:89246b0ad`, `fiber_context_switch` explicitly declares `#align_stack`, `#volatile`, `#clobber memory`, and all caller-saved volatile float/SIMD registers (`%xmm0..%xmm5` on Win64, `%xmm0..%xmm15` on System V AMD64, `%v0..%v7` & `%v16..%v31` on ARM64, `%ft0..%ft11` & `%fa0..%fa7` on RISC-V 64). This forces LLVM to spill live floating-point/SIMD locals even when `yield` / `wait_steps` is aggressively inlined under `-o:speed -use-single-module` or `-o:aggressive`.
+1. **Explicit Caller-Saved Vector/FP Clobbers & `#align_stack`**: In Odin `dev-2026-12`, `fiber_context_switch` explicitly declares `#align_stack`, `#volatile`, `#clobber memory`, and all caller-saved volatile float/SIMD registers (`%xmm0..%xmm5` on Win64, `%xmm0..%xmm15` on System V AMD64, `%v0..%v7` & `%v16..%v31` on ARM64, `%ft0..%ft11` & `%fa0..%fa7` on RISC-V 64). This forces LLVM to spill live floating-point/SIMD locals even when `yield` / `wait_steps` is aggressively inlined under `-o:speed -use-single-module` or `-o:aggressive`.
 2. **ABI Boundary Enforcement**: Procedures that invoke `fiber_context_switch` (`wait_steps`, `wait`, `yield`, etc.) are intentionally never `#force_inline`, preserving standard ABI call boundaries where possible.
 3. **Callee-Saved Hardware Registers Preserved**: The assembly context switch (`fiber_context_switch`) fully preserves all callee-saved registers defined by the platform ABI:
    - **Win64**: `%rbx`, `%rbp`, `%rdi`, `%rsi`, `%r12-%r15`, and `%xmm6-%xmm15` (160 bytes of SIMD state).

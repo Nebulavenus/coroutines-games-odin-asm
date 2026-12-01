@@ -18,6 +18,10 @@ function Invoke-OdinBuild
 {
     param($Source, $Output, $ExtraArgs = @())
 
+    $outDir = Split-Path -Parent $Output
+    if ($outDir -and -not (Test-Path $outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
     Write-Host "Building $Output..." -ForegroundColor Cyan
     $isWin = $IsWindows -or ($env:OS -eq "Windows_NT")
     $linkerArgs = if ($isWin) { @("-linker:radlink") } else { @() }
@@ -362,6 +366,9 @@ switch ($Action)
         Write-Host "Testing amalgamated dist/coroutine.odin with examples/dist_test..." -ForegroundColor Cyan
         python tools/amalgamate.py --verify
         if ($LASTEXITCODE -eq 0) {
+            if (-not (Test-Path "build")) {
+                New-Item -ItemType Directory -Path "build" -Force | Out-Null
+            }
             odin run examples/dist_test -out:build/dist_test.exe
         }
     }

@@ -76,7 +76,7 @@ Odin passes an implicit `context` structure to procedures. When switching stacks
 - **Cache Locality:** 1,000 active fibers at 32 KB each consume ~32 MB of virtual memory—completely negligible on modern hardware.
 
 ### F. High-Level Inline Assembly Register & Stack Extractors
-For operations with well-defined dataflow, the engine uses pure high-level Odin inline assembly templates (in Odin `dev-2026-11`, `%rsp`/`%sp` is implicitly defined on entry):
+For operations with well-defined dataflow, the engine uses pure high-level Odin inline assembly templates (in Odin `dev-2026-12`, `%rsp`/`%sp` is implicitly defined on entry):
 * **Fiber Self-Identity Registers**: `get_r12_reg` (`mov res, %r12` on AMD64), `get_x19_reg` (`mov res, %x19` on ARM64), `get_s2_reg` (`addi res, %s2, 0` on RISC-V 64).
 * **Active Stack Pointer Extraction**: `get_rsp` (`mov sp, %rsp` on AMD64) and `get_sp` (`mov sp, %sp` on ARM64, `addi sp, %sp, 0` on RISC-V 64) — 100% `#byte`-free across all architectures.
 

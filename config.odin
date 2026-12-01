@@ -34,8 +34,10 @@ CANARY_SIZE :: #config(CORO_CANARY_SIZE, 64)
 // Magic 64-bit watermark value used to detect stack overflow corruptions.
 CANARY_MAGIC :: #config(CORO_CANARY_MAGIC, 0xDEAD_BEEF_CAFE_BABE)
 
+// TODO-UPDATE-COMMENT: CORO_ALLOC_MODE now accepts Stack_Allocation_Mode enum names directly (Standard_Slab / Virtual_Memory_OS)
+// ---
 // Default stack allocation mode: 0 = .Standard_Slab (Heap), 1 = .Virtual_Memory_OS (PAGE_NOACCESS / PROT_NONE)
-DEFAULT_ALLOC_MODE_INT :: #config(CORO_ALLOC_MODE, 0)
+DEFAULT_ALLOC_MODE :: #config(CORO_ALLOC_MODE, Stack_Allocation_Mode.Standard_Slab)
 
 // Default watchdog runaway loop protection (enabled in debug mode by default).
 WATCHDOG_ENABLED :: #config(CORO_WATCHDOG_ENABLED, ODIN_DEBUG)

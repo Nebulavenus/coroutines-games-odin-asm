@@ -1,6 +1,6 @@
 # Stackful Coroutines with Structured Concurrency in Odin
 
-> **Compiler Requirement**: Built and verified with Odin `dev-2026-11` (`master` branch commit [`89246b0ad`](https://github.com/odin-lang/Odin/commit/89246b0ad)).
+> **Compiler Requirement**: Built and verified with Odin `dev-2026-12` (`709b1cf51`).
 
 A high-performance, deterministic **stackful coroutine engine** with **structured concurrency** for [Odin](https://odin-lang.org/), context switching via native inline assembly [`asm`](https://odin-lang.org/docs/inline-asm/).
 
