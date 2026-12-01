@@ -47,7 +47,7 @@ SkookumScript’s gameplay scripting model relies on five core pillars:
 To switch between the **Scheduler Stack** and a **Coroutine Fiber Stack**, we only need to preserve the **non-volatile (callee-saved) registers** as dictated by the target ABI standard:
 
 * **AMD64 / x86-64 (Windows x64 & System V ABI) — 100% High-Level `asm` (Zero `#byte`):**
-  - Callee-saved: `rbp`, `rbx`, `rsi`, `rdi`, `r12`, `r13`, `r14`, `r15`, and SIMD `xmm6`..`xmm15` on Windows (`#align_stack`, `#volatile`, `#preserve` + direct register operands).
+  - Inline switch frame: saved RIP, `%rbp`, `%r12` (self-ID), plus 32B Windows TEB bounds via `mov %rax, [%gs: 0x30]` (`64B` Win64 / `32B` SysV); `%rbx`, `%r13..%r15` (and Win64 `%rsi`, `%rdi`, `%xmm6..%xmm15`) preserved natively by LLVM prologue/epilogue via `#clobber`, with tied `from_rsp -> _from` / `to_rsp -> _to` input-output pins wrapped in `#force_inline proc "contextless"`.
   - Self-Identity Register: `%r12`.
   - Resume RIP Capture: `lea %rax, [.switch_done]; push %rax` / `jz .switch_done; ret; .switch_done:`.
 * **ARM64 / AArch64 (AAPCS64 Standard) — 100% High-Level `asm` (Zero `#byte`):**

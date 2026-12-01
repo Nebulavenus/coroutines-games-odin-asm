@@ -15,9 +15,9 @@ This technical document details the low-level hardware mechanics, inline assembl
 ├───────────────────┬──────────────────────────┬──────────────────────────────────────────┤
 │ Architecture      │ Target Devices           │ Frame Footprint & Preservation           │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
-│ 1. AMD64 (x86-64) │ Intel / AMD Desktops,    │ Win64: 272B (8 GPRs + RET + XMM6..15+TEB)│
-│                   │ Servers, Steam Deck      │ SysV:   64B (6 GPRs + RET + Pad)         │
-│                   │                          │ Self-ID: %r12                            │
+│ 1. AMD64 (x86-64) │ Intel / AMD Desktops,    │ Win64: 64B Inline + TEB + LLVM #clobber  │
+│                   │ Servers, Steam Deck      │ SysV:  32B Inline + LLVM #clobber        │
+│                   │                          │ Self-ID: %r12 (0 #byte)                  │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
 │ 2. ARM64 (AArch64)│ Apple Silicon (M1–M4),   │ 32B Inline Frame + LLVM #clobber (0 #byte)│
 │                   │ Linux ARM, Android, iOS, │ • Inline: FP (x29), LR (x30), x19, x20   │
@@ -141,12 +141,18 @@ Modern optimizing compilers (LLVM in Odin) perform aggressive DCE, CSE, red-zone
 
 When a fiber is acquired from the pool, `fiber_synthesize_initial_stack` sets up a bootstrap stack frame so that the first context switch enters `fiber_trampoline_entry` cleanly:
 
-### AMD64 Windows Frame (272B)
+### AMD64 Windows Frame (64B)
 * `top - 8`: Dummy alignment pad (`RSP % 16 == 8` on entry).
 * `top - 16`: `rawptr(fiber_trampoline_entry)` (RET).
-* `top - 56`: `rawptr(fiber)` (`%r12`).
-* `top - 112..88`: Windows TEB `StackBase`, `StackLimit`, `DeallocationStack` (+ 8B pad).
-* `top - 272`: Zeroed XMM6..XMM15 storage (160B).
+* `top - 24`: `nil` (`%rbp`).
+* `top - 32`: `rawptr(fiber)` (`%r12`).
+* `top - 64..32`: Windows TEB `StackBase`, `StackLimit`, `DeallocationStack` (+ 8B pad).
+
+### AMD64 System V Frame (32B)
+* `top - 8`: Dummy alignment pad (`RSP % 16 == 8` on entry).
+* `top - 16`: `rawptr(fiber_trampoline_entry)` (RET).
+* `top - 24`: `nil` (`%rbp`).
+* `top - 32`: `rawptr(fiber)` (`%r12`).
 
 ### ARM64 Frame (32B)
 * `sp + 0`: `x29 = nil`, `x30 = rawptr(fiber_trampoline_entry)` (LR).

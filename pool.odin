@@ -86,6 +86,9 @@ fiber_pool_destroy :: proc(pool: ^Fiber_Pool) {
 @(private="package")
 STACK_WATERMARK :: 0xAA
 
+@(private="file")
+STACK_WATERMARK_U64 :: u64(STACK_WATERMARK) * 0x0101_0101_0101_0101
+
 @(private="package")
 fiber_watermark_stack :: proc(fiber: ^Fiber) {
     if fiber.stack_base == nil do return
@@ -94,6 +97,21 @@ fiber_watermark_stack :: proc(fiber: ^Fiber) {
     if end_offset > start_offset {
         mem.set(rawptr(uintptr(fiber.stack_base) + uintptr(start_offset)), STACK_WATERMARK, end_offset - start_offset)
     }
+}
+
+@(private="file")
+fiber_watermark_stack_top :: proc(fiber: ^Fiber, dirty_bytes: uint) {
+    if fiber.stack_base == nil || dirty_bytes == 0 do return
+    end_offset := int(fiber.stack_size)
+    start_offset := CANARY_SIZE
+    if end_offset <= start_offset do return
+    if dirty_bytes < fiber.stack_size {
+        dirty_start := int(fiber.stack_size - dirty_bytes)
+        if dirty_start > start_offset {
+            start_offset = dirty_start
+        }
+    }
+    mem.set(rawptr(uintptr(fiber.stack_base) + uintptr(start_offset)), STACK_WATERMARK, end_offset - start_offset)
 }
 
 fiber_calc_asyncify_usage :: proc(fiber: ^Fiber) -> (used_bytes: uint, total_bytes: uint) {
@@ -121,13 +139,38 @@ fiber_calc_stack_usage :: proc(fiber: ^Fiber) -> (used_bytes: uint, total_bytes:
     }
 
     bytes := ([^]u8)(fiber.stack_base)
-    start_offset := CANARY_SIZE
+    base_addr := uintptr(fiber.stack_base)
+    end := int(fiber.stack_size)
+    i := CANARY_SIZE
 
-    for i in start_offset ..< int(fiber.stack_size) {
+    for i < end && (base_addr + uintptr(i)) & 7 != 0 {
         if bytes[i] != STACK_WATERMARK {
-            used_bytes = fiber.stack_size - uint(i)
-            return used_bytes, total_bytes
+            return fiber.stack_size - uint(i), total_bytes
         }
+        i += 1
+    }
+
+    for i + 32 <= end {
+        words := ([^]u64)(rawptr(base_addr + uintptr(i)))
+        diff := (words[0] ~ STACK_WATERMARK_U64) |
+                (words[1] ~ STACK_WATERMARK_U64) |
+                (words[2] ~ STACK_WATERMARK_U64) |
+                (words[3] ~ STACK_WATERMARK_U64)
+        if diff != 0 do break
+        i += 32
+    }
+
+    for i + 8 <= end {
+        word := (^u64)(rawptr(base_addr + uintptr(i)))^
+        if word != STACK_WATERMARK_U64 do break
+        i += 8
+    }
+
+    for i < end {
+        if bytes[i] != STACK_WATERMARK {
+            return fiber.stack_size - uint(i), total_bytes
+        }
+        i += 1
     }
     return 0, total_bytes
 }
@@ -244,6 +287,7 @@ fiber_pool_acquire :: proc(pool: ^Fiber_Pool, allocator := context.allocator) ->
     fiber.cleanup_count = 0
     fiber.debug_name = ""
     fiber.start_time = 0
+    prev_high_water := fiber.stack_high_water
     fiber.stack_high_water = 0
     fiber.resume_count = 0
     fiber.scope = nil
@@ -260,7 +304,7 @@ fiber_pool_acquire :: proc(pool: ^Fiber_Pool, allocator := context.allocator) ->
         fiber.stored_context.temp_allocator = mem.arena_allocator(&fiber.temp_arena)
     }
 
-    fiber_watermark_stack(fiber)
+    fiber_watermark_stack_top(fiber, prev_high_water)
     fiber_init_canary(fiber)
     fiber_synthesize_initial_stack(fiber)
 
@@ -380,36 +424,29 @@ fiber_synthesize_initial_stack :: proc(fiber: ^Fiber) {
 
         when ODIN_ARCH == .amd64 {
             when ODIN_OS == .Windows {
-                // Windows x64 frame (272B):
-                // top - 8:      alignment pad (RSP % 16 == 8 on entry)
-                // top - 16:     fiber_trampoline_entry (RET)
-                // top - 24..80: RBP, RBX, RSI, RDI, R12 (fiber), R13, R14, R15
-                // top - 88..112: TEB pad, DeallocationStack, StackLimit, StackBase (32B)
-                // top - 272:    XMM6..XMM15 (160B)
-                sp := top - 272
-                mem.zero(rawptr(sp), 272)
-
-                teb_words := ([^]rawptr)(rawptr(sp + 160))
-                teb_words[0] = rawptr(top)
-                teb_words[1] = fiber.stack_base
-                teb_words[2] = fiber.stack_base
-
-                sp_words := ([^]rawptr)(rawptr(top - 80))
-                sp_words[3] = rawptr(fiber) // R12
-                sp_words[8] = rawptr(fiber_trampoline_entry)
-
-                fiber.saved_sp = rawptr(sp)
-            } else {
-                // System V AMD64 frame (64B):
-                // top - 8:  alignment pad
-                // top - 16: fiber_trampoline_entry (RET)
-                // top - 24..64: RBP, RBX, R12 (fiber), R13, R14, R15
+                // Windows x64 inline frame (64B; RBX, RSI, RDI, R13..R15, XMM6..XMM15 preserved via LLVM #clobber):
+                // sp + 0..31:  TEB StackBase, StackLimit, DeallocationStack, pad (32B)
+                // sp + 32..63: R12 (fiber), RBP, fiber_trampoline_entry (RET), alignment pad (RSP % 16 == 8 on entry)
                 sp := top - 64
                 mem.zero(rawptr(sp), 64)
 
                 sp_words := ([^]rawptr)(rawptr(sp))
-                sp_words[3] = rawptr(fiber) // R12
+                sp_words[0] = rawptr(top)
+                sp_words[1] = fiber.stack_base
+                sp_words[2] = fiber.stack_base
+                sp_words[4] = rawptr(fiber)
                 sp_words[6] = rawptr(fiber_trampoline_entry)
+
+                fiber.saved_sp = rawptr(sp)
+            } else {
+                // System V AMD64 inline frame (32B; RBX, R13..R15 preserved via LLVM #clobber):
+                // sp + 0..31: R12 (fiber), RBP, fiber_trampoline_entry (RET), alignment pad (RSP % 16 == 8 on entry)
+                sp := top - 32
+                mem.zero(rawptr(sp), 32)
+
+                sp_words := ([^]rawptr)(rawptr(sp))
+                sp_words[0] = rawptr(fiber)
+                sp_words[2] = rawptr(fiber_trampoline_entry)
 
                 fiber.saved_sp = rawptr(sp)
             }

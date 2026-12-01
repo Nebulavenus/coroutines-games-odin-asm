@@ -291,7 +291,7 @@ main :: proc() {
 Underneath the high-level Verse/SkookumScript API sits a zero-overhead systems kernel designed for real-time game engines:
 
 - **Universal Multi-ISA Native Inline Assembly Context Switch**:
-  - **AMD64 (x86-64)**: Fast register swap for Windows x64 (272B frame preserving `xmm6`..`xmm15` and Windows TEB `StackBase`/`StackLimit`/`DeallocationStack`) and System V AMD64 (64B frame). Self-ID: `%r12`.
+  - **AMD64 (x86-64)**: Minimal register swap (`64B` Win64 inline frame with `[%gs: 0x30]` TEB bounds; `32B` SysV inline frame) + LLVM `#clobber` delegation for remaining GPRs/`xmm6`..`xmm15` with `0` `#byte`. Self-ID: `%r12`.
   - **ARM64 (AArch64)**: Native 32B inline switch frame (`x29`, `x30`, `x19`, `x20`; `x21`..`x28` and `d8`..`d15` preserved via LLVM `#clobber`) with `0` `#byte` on Apple Silicon (M1–M4), Linux ARM, iOS, Android, and Nintendo Switch. Self-ID: `%x19`.
   - **RISC-V 64 (RV64GC)**: Native 32B inline switch frame (`ra`, `s0`, `s2`; `s1`, `s3`..`s11`, and `fs0`..`fs11` preserved via LLVM `#clobber`) with `0` `#byte` for open-source RISC-V hardware. Self-ID: `%s2`.
   - **WebAssembly (`js_wasm32`)**: Native browser and Node.js execution via Binaryen Asyncify with per-fiber linear-memory shadow stacks (`$__stack_pointer` switching), eliminating cross-yield `&local` aliasing and abort SP leaks with zero JS host changes.

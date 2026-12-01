@@ -4197,6 +4197,91 @@ test_fuzz_deep_cancel_and_pool_exhaustion :: proc(t: ^testing.T) {
     testing.expect(t, st.cleaned > 0, "Cleanup callbacks must have executed")
 }
 
+@(test)
+test_stack_watermark_word_scan_and_dirty_reuse :: proc(t: ^testing.T) {
+    sched: Scheduler
+    scheduler_init(&sched, stacks_per_slab = 2)
+    defer scheduler_destroy(&sched)
+
+    f := fiber_pool_acquire(&sched.fiber_pool)
+    bytes := ([^]u8)(f.stack_base)
+    fiber_watermark_stack(f)
+    clean_used, clean_total := fiber_calc_stack_usage(f)
+    testing.expect_value(t, clean_total, f.stack_size)
+    testing.expect_value(t, clean_used, uint(0))
+
+    probe_base := CANARY_SIZE + 128
+    for off in 0 ..< 36 {
+        idx := probe_base + off
+        bytes[idx] = 0x55
+        used, total := fiber_calc_stack_usage(f)
+        testing.expect_value(t, total, f.stack_size)
+        testing.expect_value(t, used, f.stack_size - uint(idx))
+        bytes[idx] = STACK_WATERMARK
+    }
+
+    bytes[CANARY_SIZE] = 0x11
+    edge_low, _ := fiber_calc_stack_usage(f)
+    testing.expect_value(t, edge_low, f.stack_size - uint(CANARY_SIZE))
+    bytes[CANARY_SIZE] = STACK_WATERMARK
+
+    bytes[int(f.stack_size) - 1] = 0x22
+    edge_high, _ := fiber_calc_stack_usage(f)
+    testing.expect_value(t, edge_high, uint(1))
+    bytes[int(f.stack_size) - 1] = STACK_WATERMARK
+
+    fiber_pool_recycle(&sched.fiber_pool, f)
+
+    Deep_State :: struct {
+        fiber_ptr: ^Fiber,
+        sum:       u64,
+    }
+    st_deep: Deep_State
+    spawn(&sched, proc(fib: ^Fiber, s: ^Deep_State) {
+        s.fiber_ptr = fib
+        buf: [8192]u8
+        for i in 0 ..< len(buf) {
+            buf[i] = u8(i & 0x7F)
+        }
+        yield(fib)
+        acc: u64 = 0
+        for b in buf {
+            acc += u64(b)
+        }
+        s.sum = acc
+    }, &st_deep)
+
+    for scheduler_has_active(&sched) {
+        scheduler_step(&sched, 0.016)
+    }
+
+    testing.expect(t, st_deep.fiber_ptr != nil)
+    testing.expect(t, st_deep.sum > 0)
+    deep_hw := st_deep.fiber_ptr.stack_high_water
+    testing.expect(t, deep_hw >= 8192, "Deep fiber run must record >= 8192B stack high-water")
+
+    Shallow_State :: struct {
+        fiber_ptr: ^Fiber,
+        ran:       bool,
+    }
+    st_shallow: Shallow_State
+    spawn(&sched, proc(fib: ^Fiber, s: ^Shallow_State) {
+        s.fiber_ptr = fib
+        s.ran = true
+        yield(fib)
+    }, &st_shallow)
+
+    for scheduler_has_active(&sched) {
+        scheduler_step(&sched, 0.016)
+    }
+
+    testing.expect(t, st_shallow.ran)
+    testing.expect_value(t, st_shallow.fiber_ptr, st_deep.fiber_ptr)
+    shallow_hw := st_shallow.fiber_ptr.stack_high_water
+    testing.expect(t, shallow_hw > 0, "Shallow reused fiber must record nonzero usage")
+    testing.expect(t, shallow_hw < deep_hw, "Dirty-top re-watermarking must clear deep run residue before shallow reuse")
+}
+
 // ============================================================================
 // Standalone Test Runner (for cross-arch QEMU execution)
 // ============================================================================
@@ -4363,6 +4448,7 @@ run_all_coroutine_tests :: proc(t: ^testing.T = nil, verbose := false) -> (passe
         { "test_structured_spawn_task_child_lifetime_and_stack_local", test_structured_spawn_task_child_lifetime_and_stack_local },
         { "test_spawn_from_fiber_with_scope_and_nilary_defer", test_spawn_from_fiber_with_scope_and_nilary_defer },
         { "test_callee_saved_gpr_and_float_registers_preserved_across_yields", test_callee_saved_gpr_and_float_registers_preserved_across_yields },
+        { "test_stack_watermark_word_scan_and_dirty_reuse", test_stack_watermark_word_scan_and_dirty_reuse },
     }
     total := len(tests)
     for test, i in tests {

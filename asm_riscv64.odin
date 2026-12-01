@@ -8,9 +8,10 @@ when ODIN_ARCH == .riscv64 {
     // RISC-V 64 Context Switch (LP64D Standard ABI, 32B inline frame):
     // - Inline: ra (x1), s0 (x8 / fp), s2 (x18, fiber self-ID) + 8B pad (32 bytes, 16-byte aligned)
     // - LLVM prologue/epilogue: s1, s3..s11 and fs0..fs11 preserved via #clobber
-    fiber_context_switch :: asm(from_rsp: ^rawptr, to_rsp: rawptr) [
-        from_rsp = %a0,
-        to_rsp   = %a1,
+    @(private="file")
+    _fiber_context_switch_asm :: asm(from_rsp: ^rawptr, to_rsp: rawptr) -> (_from: ^rawptr, _to: rawptr) [
+        from_rsp -> _from = %a0,
+        to_rsp   -> _to   = %a1,
         #preserve %ra,
         #align_stack,
         #volatile,
@@ -79,8 +80,8 @@ when ODIN_ARCH == .riscv64 {
         sd %s0, [%sp + 8]
         sd %s2, [%sp + 16]
 
-        sd %sp, [from_rsp + 0]
-        addi %sp, to_rsp, 0
+        sd %sp, [_from + 0]
+        addi %sp, _to, 0
 
         ld %s2, [%sp + 16]
         ld %s0, [%sp + 8]
@@ -90,6 +91,10 @@ when ODIN_ARCH == .riscv64 {
         beq %sp, %zero, .switch_done
         jalr %zero, %ra, 0
     .switch_done:
+    }
+
+    fiber_context_switch :: #force_inline proc "contextless" (from_rsp: ^rawptr, to_rsp: rawptr) {
+        _, _ = _fiber_context_switch_asm(from_rsp, to_rsp)
     }
 
     get_s2_reg :: asm() -> (res: rawptr) [ res = %s2 ] {

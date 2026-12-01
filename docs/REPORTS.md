@@ -8,7 +8,7 @@ This document records the comprehensive verification matrix, architectural analy
 
 | Feature / Subsystem | Verification Method | Status |
 | :--- | :--- | :--- |
-| **Universal Multi-ISA ASM Context Switch** | 100% high-level `asm` (`0` `#byte` across all native ISAs): `asm_amd64.odin` (Win64 272B w/ `[%gs: 0x30]` TEB bounds; SysV 64B), `asm_arm64.odin` (32B `#pre`/`#post` frame + LLVM `#clobber` for `x21..x28`, `d8..d15`), `asm_riscv64.odin` (32B frame + LLVM `#clobber` for `s1, s3..s11`, `fs0..fs11`), `asm_wasm32.odin` (per-fiber 8 KB shadow stacks + Binaryen Asyncify) | **PASS** |
+| **Universal Multi-ISA ASM Context Switch** | 100% high-level `asm` (`0` `#byte` across all native ISAs, unified LLVM `#clobber` delegation & tied `from_rsp`/`to_rsp` pins): `asm_amd64.odin` (Win64 64B w/ `[%gs: 0x30]` TEB bounds; SysV 32B), `asm_arm64.odin` (32B `#pre`/`#post` frame), `asm_riscv64.odin` (32B frame), `asm_wasm32.odin` (per-fiber 8 KB shadow stacks + Binaryen Asyncify) | **PASS** |
 | **Compiler ASM Safety & Clobbers** | Full caller-saved register clobber definitions (`#align_stack`, `#volatile`, `#preserve %rbp/%rbx/%rsi/%rdi/%ra`, `#clobber %flags`, `#clobber memory`) verified under Odin `dev-2026-12` preventing LLVM SSA optimization/caching and red-zone clobbering across context switches | **PASS** |
 | **Per-Fiber Isolated Temporary Allocator** | `types.odin` & `pool.odin` — Embedded 4KB `mem.Arena` in each `Fiber`, assigning `context.temp_allocator` with cross-yield isolation | **PASS** |
 | **Multi-Tiered Stack Safety & Guard Pages** | `pool.odin` — Configurable `Stack_Allocation_Mode` supporting portable heap slabs + canary checks and OS-level `PAGE_NOACCESS` (Windows) / `PROT_NONE` (POSIX) virtual memory | **PASS** |

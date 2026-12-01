@@ -10,9 +10,10 @@ when ODIN_ARCH == .arm64 {
     // - LLVM prologue/epilogue: x21..x28 and d8..d15 preserved via #clobber %x21..%x28, #clobber %v0..%v31
     // - Non-Darwin/Windows adds #clobber %x18 (caller-saved on Linux AAPCS64; platform-reserved on Darwin/Windows)
     when ODIN_OS == .Darwin || ODIN_OS == .Windows {
-        fiber_context_switch :: asm(from_rsp: ^rawptr, to_rsp: rawptr) [
-            from_rsp = %x0,
-            to_rsp   = %x1,
+        @(private="file")
+        _fiber_context_switch_asm :: asm(from_rsp: ^rawptr, to_rsp: rawptr) -> (_from: ^rawptr, _to: rawptr) [
+            from_rsp -> _from = %x0,
+            to_rsp   -> _to   = %x1,
             #align_stack,
             #volatile,
             #clobber %flags,
@@ -80,8 +81,8 @@ when ODIN_ARCH == .arm64 {
             stp %x19, %x20, [%sp + 16]
 
             mov %x2, %sp
-            str %x2, [from_rsp]
-            mov %sp, to_rsp
+            str %x2, [_from]
+            mov %sp, _to
 
             ldp %x19, %x20, [%sp + 16]
             ldp %x29, %x30, #post [%sp + 32]
@@ -90,9 +91,10 @@ when ODIN_ARCH == .arm64 {
         .switch_done:
         }
     } else {
-        fiber_context_switch :: asm(from_rsp: ^rawptr, to_rsp: rawptr) [
-            from_rsp = %x0,
-            to_rsp   = %x1,
+        @(private="file")
+        _fiber_context_switch_asm :: asm(from_rsp: ^rawptr, to_rsp: rawptr) -> (_from: ^rawptr, _to: rawptr) [
+            from_rsp -> _from = %x0,
+            to_rsp   -> _to   = %x1,
             #align_stack,
             #volatile,
             #clobber %flags,
@@ -161,8 +163,8 @@ when ODIN_ARCH == .arm64 {
             stp %x19, %x20, [%sp + 16]
 
             mov %x2, %sp
-            str %x2, [from_rsp]
-            mov %sp, to_rsp
+            str %x2, [_from]
+            mov %sp, _to
 
             ldp %x19, %x20, [%sp + 16]
             ldp %x29, %x30, #post [%sp + 32]
@@ -170,6 +172,10 @@ when ODIN_ARCH == .arm64 {
             ret
         .switch_done:
         }
+    }
+
+    fiber_context_switch :: #force_inline proc "contextless" (from_rsp: ^rawptr, to_rsp: rawptr) {
+        _, _ = _fiber_context_switch_asm(from_rsp, to_rsp)
     }
 
     get_x19_reg :: asm() -> (res: rawptr) [ res = %x19 ] {

@@ -360,8 +360,8 @@ for elapsed < duration {
 1. **Explicit Caller-Saved Vector/FP Clobbers & `#align_stack`**: In Odin `dev-2026-12`, `fiber_context_switch` explicitly declares `#align_stack`, `#volatile`, `#clobber memory`, and all caller-saved volatile float/SIMD registers (`%xmm0..%xmm5` on Win64, `%xmm0..%xmm15` on System V AMD64, `%v0..%v7` & `%v16..%v31` on ARM64, `%ft0..%ft11` & `%fa0..%fa7` on RISC-V 64). This forces LLVM to spill live floating-point/SIMD locals even when `yield` / `wait_steps` is aggressively inlined under `-o:speed -use-single-module` or `-o:aggressive`.
 2. **ABI Boundary Enforcement**: Procedures that invoke `fiber_context_switch` (`wait_steps`, `wait`, `yield`, etc.) are intentionally never `#force_inline`, preserving standard ABI call boundaries where possible.
 3. **Callee-Saved Hardware Registers Preserved**: The assembly context switch (`fiber_context_switch`) fully preserves all callee-saved registers defined by the platform ABI:
-   - **Win64**: `%rbx`, `%rbp`, `%rdi`, `%rsi`, `%r12-%r15`, and `%xmm6-%xmm15` (160 bytes of SIMD state).
-   - **System V**: `%rbx`, `%rbp`, `%r12-%r15`.
+   - **Win64**: saved RIP, `%rbp`, `%r12`, and TEB bounds inline (`64B` frame), plus `%rbx`, `%rsi`, `%rdi`, `%r13-%r15`, and `%xmm6-%xmm15` preserved natively via LLVM `#clobber`.
+   - **System V**: saved RIP, `%rbp`, `%r12` inline (`32B` frame), plus `%rbx`, `%r13-%r15` preserved natively via LLVM `#clobber`.
    - **ARM64**: `x29` (FP), `x30` (LR), `x19`, `x20` inline (`32B` frame), plus `x21-x28` and `d8-d15` preserved natively via LLVM `#clobber`.
    - **RISC-V 64**: `ra`, `s0`, `s2` inline (`32B` frame), plus `s1`, `s3-s11`, and `fs0-fs11` preserved natively via LLVM `#clobber`.
 4. **Volatile Status Reloads**: Scheduler status checks across context switches use `intrinsics.volatile_load` to prevent SSA caching across inline assembly blocks.
