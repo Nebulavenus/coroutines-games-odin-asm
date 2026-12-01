@@ -11,8 +11,8 @@ In the **Odin Stackful Coroutine Engine** (verified against Odin `dev-2026-12:70
 | Architecture | File | `get_rsp` / `get_sp` & Self-ID | `fiber_context_switch` Status | Remaining `#byte` Instructions |
 | :--- | :--- | :--- | :--- | :--- |
 | **AMD64** (`windows_amd64`, `linux_amd64`, `darwin_amd64`) | `asm_amd64.odin` | **100% High-Level `asm`** (`0` `#byte`) | **100% High-Level `asm`** (`0` `#byte`) | **None (`0` `#byte`)** |
-| **ARM64** (`linux_arm64`, `darwin_arm64`) | `asm_arm64.odin` | **100% High-Level `asm`** (`0` `#byte`) | **Hybrid High-Level `asm`** (GPRs `x19..x30`, `#pre`/`#post` SP frame, `mov %sp, to_rsp`, `adr`, `str`, `cbz`, `ret` in high-level `asm`) | 8 instructions (`stp`/`ldp d8..d15` only) |
-| **RISC-V 64** (`linux_riscv64`) | `asm_riscv64.odin` | **100% High-Level `asm`** (`0` `#byte`) | **Hybrid High-Level `asm`** (`addi %sp`, `lla %ra`, `sd`/`ld ra, s0..s11`, `beq`, `jalr` in high-level `asm`) | 24 instructions (`fsd`/`fld fs0..fs11` only) |
+| **ARM64** (`linux_arm64`, `darwin_arm64`) | `asm_arm64.odin` | **100% High-Level `asm`** (`0` `#byte`) | **100% High-Level `asm`** (`0` `#byte`, `32B` inline `#pre`/`#post` frame + LLVM `#clobber` for `x21..x28`, `d8..d15`) | **None (`0` `#byte`)** |
+| **RISC-V 64** (`linux_riscv64`) | `asm_riscv64.odin` | **100% High-Level `asm`** (`0` `#byte`) | **100% High-Level `asm`** (`0` `#byte`, `32B` inline frame + LLVM `#clobber` for `s1, s3..s11`, `fs0..fs11`) | **None (`0` `#byte`)** |
 
 1. **Self-Identity & Stack-Pointer Extractors (`100%` High-Level `asm` across all ISAs)**:
    ```odin
@@ -29,12 +29,13 @@ In the **Odin Stackful Coroutine Engine** (verified against Odin `dev-2026-12:70
 2. **AMD64 Hardware Context Switch (`100%` High-Level `asm`, Zero `#byte`)**:
    * Both Windows x64 (`272B` frame with `xmm6..xmm15` and TEB `StackBase`/`StackLimit`/`DeallocationStack` via `mov %rax, [%gs: 0x30]`) and System V AMD64 (`64B` frame) use pure high-level `asm` mnemonics with `#align_stack` and `#volatile`.
    * System V uses direct `mov %rsp, to_rsp`; Windows x64 retains `xchg %rsp, to_rsp` due to `CLOBBER_REGS_NAMED` omitting `ClobberReg_RSP` during backward liveness past `add %rsp, 192` (see Section 3).
-3. **ARM64 Hardware Context Switch (`8` `#byte` instructions — down from `11`)**:
-   * All 3 `%sp`-modifying instructions are now high-level `asm`: `stp %x29, %x30, #pre [%sp - 160]`, `mov %sp, to_rsp`, and `ldp %x29, %x30, #post [%sp + 160]` (also saving 2 instructions per switch while preserving the exact 160-byte frame layout).
-   * Only the 8 callee-saved float instructions (`stp`/`ldp d8..d15`) remain `#byte`.
-4. **RISC-V 64 Hardware Context Switch (`24` `#byte` instructions)**:
-   * All 33 GPR/stack/label/control-flow instructions use high-level `asm` with `#align_stack`.
-   * Only the 24 callee-saved float instructions (`fsd`/`fld fs0..fs11`) remain `#byte`.
+3. **ARM64 Hardware Context Switch (`100%` High-Level `asm`, `0` `#byte`, `32B` Frame)**:
+   * Inline switch saves only `x29`, `x30`, `x19` (self-ID), and `x20` via `stp %x29, %x30, #pre [%sp - 32]` / `ldp %x29, %x30, #post [%sp + 32]` (10 instructions inline).
+   * Callee-saved `x21..x28` and `d8..d15` are delegated to LLVM's own prologue/epilogue via `#clobber %x21..%x28` and `#clobber %v0..%v31` (eliminating all 8 `#byte` instructions and removing duplicate GPR saves).
+   * On non-Darwin/Windows ARM64 (`linux_arm64`), `#clobber %x18` is declared (since `x18` is caller-saved on Linux AAPCS64, while platform-reserved on Darwin/Windows), plus `#clobber %flags`.
+4. **RISC-V 64 Hardware Context Switch (`100%` High-Level `asm`, `0` `#byte`, `32B` Frame)**:
+   * Inline switch saves only `ra`, `s0` (FP), and `s2` (self-ID) in a 16-byte-aligned `32B` frame (13 instructions inline).
+   * Callee-saved `s1`, `s3..s11`, and `fs0..fs11` are delegated to LLVM's own prologue/epilogue via `#clobber` (eliminating all 24 `#byte` instructions and removing duplicate GPR saves).
 
 ---
 
@@ -117,32 +118,28 @@ fiber_context_switch :: asm(from_rsp: ^rawptr, to_rsp: rawptr) [
    * `check_asm_cfg.cpp` requires non-diverging templates to have a reachable path to the implicit end. Because `ret` / `jalr` is terminal (`is_terminal = true`), a never-taken conditional branch to the trailing `.switch_done:` label satisfies `check_asm_cfg_block_leaves`.
 
 ### 3.2 ARM64 (`asm_arm64.odin`)
-* Uses `adr %x30, .switch_done` followed by `stp %x29, %x30, #pre [%sp - 160]` to allocate the 160-byte frame and store FP/LR in one instruction, `mov %sp, to_rsp` for the stack swap, and `ldp %x29, %x30, #post [%sp + 160]` to restore FP/LR and release the frame in one instruction.
-* Verified with `odin check -no-entry-point` on both `darwin_arm64` and `linux_arm64` with **0 warnings and 0 errors**.
+* Uses `adr %x30, .switch_done` followed by `stp %x29, %x30, #pre [%sp - 32]` + `stp %x19, %x20, [%sp + 16]`, `mov %sp, to_rsp` for the stack swap, and `ldp %x19, %x20, [%sp + 16]` + `ldp %x29, %x30, #post [%sp + 32]` to restore and release the `32B` frame.
+* `#clobber %x21..%x28` and `#clobber %v0..%v31` delegate remaining callee-saved GPRs and `d8..d15` to LLVM's prologue/epilogue (with full DWARF `.cfi_offset` / `.cfi_restore`). Non-Darwin/Windows builds also declare `#clobber %x18`.
+* Verified at `-o:none`, `-o:speed -use-single-module`, and `-o:aggressive -use-single-module` under QEMU (`217 / 217` tests pass) and via `odin check` on `darwin_arm64` and `linux_arm64` with **0 warnings and 0 errors**.
 
 ---
 
-## 4. Remaining Upstream Constraints in Odin `dev-2026-12:709b1cf51`
+## 4. Upstream Compiler Notes in Odin `dev-2026-12:709b1cf51` (`0` `#byte` Remaining)
 
-Two upstream compiler limitations remain and account for all remaining `#byte` instructions in the repository:
+All `#byte` escapes have been eliminated across AMD64, ARM64, and RISC-V 64 (`0` `#byte` in the entire repository). For completeness, two upstream compiler register-syntax limitations remain in `dev-2026-12` (no longer blocking this engine because LLVM handles FP/SIMD preservation natively via `#clobber`):
 
-### 4.1 ARM64: Missing 64-bit Scalar SIMD (`d0`–`d31`) Register Names & `vN` Operand Formatting
+### 4.1 ARM64: Direct `d0`–`d31` Register Names (Bypassed via `#clobber %v8..%v15`)
 - **Compiler Location**: `Odin\src\asm_tables_arm64.cpp` (`register_strings`) and `Odin\src\llvm_backend_asm.cpp` (`lbAsmGenerate_arm64::write_operand`).
-- **Symptom**:
-  1. Although `asm_tables_arm64.cpp:89` defines `REG_CLASS_D` and `check_asm.cpp` maps `REG_CLASS_D` in `asm_register_family_name`, `register_strings` still omits `d0`..`d31` and `q0`..`q31` (only `v0`..`v31` exist), rejecting `%d8` as an unknown register.
-  2. `lbAsmGenerate_arm64::write_operand` emits literal `Ast_AsmRegister` names verbatim (`v8`), which AArch64 `stp`/`ldp` rejects (requiring `d8`/`q8`).
-- **Current Workaround in `asm_arm64.odin`**: The 8 `stp`/`ldp d8..d15` instructions remain encoded via `#byte`.
-- **Upstream Fix Needed**: Populate `d0`..`d31` (and `s0`..`s31`/`q0`..`q31`) in `asm_tables_arm64.cpp::register_strings` and `register_codes`, or apply `arm64_slot_reg_modifier` to literal `vN` registers in `lbAsmGenerate_arm64::write_operand`.
+- **Status in `asm_arm64.odin`**: Resolved cleanly without `#byte` by declaring `#clobber %v0..%v31` (delegating `d8..d15` preservation to LLVM's prologue/epilogue).
 
-### 4.2 RISC-V 64: 64-bit Float Registers `%fs0`–`%fs11` Assigned Integer Type `t_u64`
-- **Compiler Location**: `Odin\src\check_asm.cpp:1421` (`check_register`).
-- **Symptom**: `check_register` assigns `operand->type` solely by bit width (`case 64: operand->type = t_u64;`), ignoring `Asm_riscv::REG_CLASS_FPR`. Consequently, `%fs0`..`%fs11` are classified as `AsmRegClass_Integer`, causing `fsd %fs0, [%sp + 104]` and `fld %fs0, [%sp + 104]` to fail with a register-class mismatch error.
-- **Current Workaround in `asm_riscv64.odin`**: The 24 `fsd`/`fld fs0..fs11` instructions remain encoded via `#byte`.
-- **Upstream Fix Needed**: In `check_register` (`check_asm.cpp`), inspect the register's class and assign `t_f32` / `t_f64` for floating-point registers.
+### 4.2 RISC-V 64: Direct `%fs0`–`%fs11` Typing in `check_register` (Bypassed via `#clobber %fs0..%fs11`)
+- **Compiler Location**: `Odin\src\check_asm.cpp:1421` (`check_register` still types 64-bit registers as `t_u64`).
+- **Status in `asm_riscv64.odin`**: Resolved cleanly without `#byte` by declaring `#clobber %fs0..%fs11` (delegating `fs0..fs11` preservation to LLVM's prologue/epilogue).
 
-### 4.3 Resolved in `dev-2026-12`: ARM64 `%sp`-Writing `~{sp}` Warning & Win64 TEB `#byte`
-- **ARM64 `%sp` `~{sp}` Warning**: Resolved via commits `f6c1e779f` and `88a10c973`; all 3 `#byte` `%sp` instructions in `asm_arm64.odin` use high-level `asm`.
-- **Windows x64 TEB Self-Pointer Load**: Resolved by replacing `#byte 0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00` with native `[%gs: 0x30]` segment-override syntax (`mov %rax, [%gs: 0x30]`), restoring `0` `#byte` across `asm_amd64.odin` and `coroutine_test.odin`.
+### 4.3 Resolved in `dev-2026-12`
+- **ARM64 `%sp` `~{sp}` Warning**: Resolved via commits `f6c1e779f` and `88a10c973`.
+- **Windows x64 TEB Self-Pointer Load**: Resolved via native `[%gs: 0x30]` segment-override syntax (`mov %rax, [%gs: 0x30]`).
+- **ARM64 & RISC-V 64 Callee-Saved FP/SIMD & GPRs**: Resolved via LLVM `#clobber` delegation (`32B` frames, `0` `#byte`).
 
 ---
 
@@ -152,4 +149,39 @@ Because `fiber_context_switch` preserves all **callee-saved** registers (`%xmm6`
 1. **Never `#force_inline` procedures that suspend a fiber**:
    Keeping `wait_steps`, `wait`, and `yield` as standard procedure calls ensures the platform ABI spills any live caller-saved registers before entering the yield function.
 2. **Explicit `#align_stack`, `#volatile`, `#clobber memory`, and Full Caller-Saved Vector/FP Clobbers**:
-   Every context switch template declares `#align_stack`, `#volatile`, `#clobber memory`, and all caller-saved volatile float/SIMD registers (`%xmm0..%xmm5` on Win64, `%xmm0..%xmm15` on SysV AMD64, `%v0..%v7` & `%v16..%v31` on ARM64, `%ft0..%ft11` & `%fa0..%fa7` on RISC-V 64). This protects live floating-point/SIMD locals even when LLVM aggressively inlines `yield` / `wait_steps` under `-o:speed -use-single-module` or `-o:aggressive`.
+   Every context switch template declares `#align_stack`, `#volatile`, `#clobber memory`, and all caller-saved volatile float/SIMD registers (`%xmm0..%xmm5` on Win64, `%xmm0..%xmm15` on SysV AMD64, `%v0..%v31` on ARM64, `%ft0..%ft11`, `%fa0..%fa7`, `%fs0..%fs11` on RISC-V 64). This protects live floating-point/SIMD locals even when LLVM aggressively inlines `yield` / `wait_steps` under `-o:speed -use-single-module` or `-o:aggressive`.
+
+---
+
+## 6. Remaining Workarounds, Known Nuances & Architectural Trade-Offs (Future Checklist)
+
+Although the engine now uses **0 `#byte` escapes across every native architecture**, keep the following items in mind when upgrading Odin or optimizing the switch templates further:
+
+### 6.1 Remaining Compiler Workarounds
+
+| Item | Locations | Why Needed (Odin `dev-2026-12`) | Can We Fix Locally? |
+| :--- | :--- | :--- | :--- |
+| **Never-taken CFG exit branch before `ret`/`jalr`** | `asm_amd64.odin` (`jz .switch_done`), `asm_arm64.odin` (`cbz %x2, .switch_done`), `asm_riscv64.odin` (`beq %sp, %zero, .switch_done`) | `check_asm_cfg.cpp` (`check_asm_cfg_block_leaves`) requires a static CFG path to the implicit end label past terminal `ret`/`jalr`. | **No** (upstream Odin CFG checker change required). Runtime cost is ~0 cycles (predicted not-taken). |
+| **Win64 `xchg %rsp, to_rsp`** | `asm_amd64.odin` (Windows branch) | `asm_tables_amd64.cpp:296` omits `ClobberReg_RSP` from `CLOBBER_REGS_NAMED`, causing a false-positive dead-write warning on `mov %rsp, to_rsp` past `add %rsp, 192`. | **No** (upstream Odin fix required). Register-to-register `xchg` is not memory-locked and auto-ties `to_rsp`. |
+| **Un-tied caller-saved input pins (`from_rsp`, `to_rsp`)** | `asm_amd64.odin` (`%rcx`, `%rdi/%rsi`), `asm_arm64.odin` (`%x0/%x1`), `asm_riscv64.odin` (`%a0/%a1`) | Odin rejects discarding `asm` template return values at call sites (`fiber_context_switch(...)`), so `from_rsp`/`to_rsp` are plain pinned inputs rather than `in -> _out` ties (except Win64 `to_rsp` via `xchg`). | **Yes** — if ever needed, wrap `_fiber_context_switch_asm` inside a `#force_inline proc "contextless"` that binds `_, _ := _fiber_context_switch_asm(from_rsp, to_rsp)` with `from_rsp -> _from`, `to_rsp -> _to` so LLVM receives `+{reg}` read-write constraints and never assumes input registers survive the switch. |
+
+> [!NOTE]
+> **Why un-tied input pins matter theoretically**: In LLVM inline assembly, a plain input constraint (`{x0}`, `{rcx}`, `{rdi}`, `{a0}`) permits LLVM to assume that register still holds its input value after `.switch_done:`. Because the switched-to fiber executes arbitrary code, those caller-saved argument registers are overwritten in practice. All 217 tests currently pass under `-o:none`, `-o:speed -use-single-module`, and `-o:aggressive -use-single-module`, but if a future LLVM optimization ever reuses `from_rsp`/`to_rsp` across a tight switch loop with no intervening calls, apply the `#force_inline` tied-output wrapper above.
+
+### 6.2 Architectural Trade-Offs (ARM64 & RISC-V 64 vs AMD64)
+
+1. **ARM64 & RISC-V 64 (`32B` Inline Frame + LLVM `#clobber` Delegation)**:
+   - **What it does**: Inline `asm` saves only the structural switch registers (`x29, x30, x19, x20` on ARM64; `ra, s0, s2` on RISC-V 64) and delegates all other callee-saved registers (`x21..x28, d8..d15` on ARM64; `s1, s3..s11, fs0..fs11` on RISC-V 64) to LLVM's enclosing function prologue/epilogue via `#clobber`.
+   - **Pros**:
+     - `0` `#byte` instructions (bypasses Odin's missing ARM64 `d0..d31` and RISC-V `%fs0..%fs11` typing).
+     - Eliminates duplicate GPR saves that Odin's auto-clobber (`88a10c973`) otherwise forces LLVM to emit in the prologue anyway.
+     - Cuts inline frames (`160B -> 32B` ARM64, `208B -> 32B` RISC-V 64) and inline instructions (`26 -> 10` ARM64, `57 -> 13` RISC-V 64).
+     - Emits standard DWARF `.cfi_offset` / `.cfi_restore` unwind info for delegated registers.
+     - `scheduler_run` saves/restores callee-saved registers once per tick rather than once per fiber switch.
+   - **Trade-offs**:
+     - Suspending procedures (`wait_steps`, `yield`) have slightly larger LLVM prologues/epilogues instead of a self-contained switch frame.
+     - Assumes every caller of `fiber_context_switch` is compiled by Odin/LLVM (always true for this library).
+
+2. **AMD64 (`272B` Win64 / `64B` SysV Explicit Inline Frame)**:
+   - **Current state**: Explicitly saves/restores all callee-saved GPRs (`rbp, rbx, r12..r15`, plus `rsi, rdi`, `xmm6..xmm15`, and TEB bounds via `[%gs: 0x30]` on Win64) with `0` `#byte`.
+   - **Known nuance / optional future optimization**: Because Odin `dev-2026-12` (`88a10c973`) automatically clobbers written named registers (`%r12..%r15`, `%xmm6..%xmm15`), LLVM's prologue in functions containing `fiber_context_switch` also saves those written callee-saved registers. AMD64 could optionally adopt the same `#clobber` delegation as ARM64/RISC-V 64 (keeping only `rbp, rbx, r12` + Win64 `rsi, rdi` + TEB inline) to remove duplicate saves in the future if benchmarks justify it.

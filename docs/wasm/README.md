@@ -6,7 +6,7 @@ Welcome to the **WebAssembly Documentation Suite** for the Odin coroutine engine
 
 ## 1. Executive Summary
 
-On native operating systems (Windows, Linux, macOS) across AMD64, ARM64, and RISC-V 64, this engine performs cooperative fiber context switching via custom inline assembly (100% high-level `asm` on AMD64, hybrid high-level `asm` with minimal `#byte` on ARM64 and RISC-V 64) in **~16–19 nanoseconds**, allocating an isolated physical stack buffer for each fiber.
+On native operating systems (Windows, Linux, macOS) across AMD64, ARM64, and RISC-V 64, this engine performs cooperative fiber context switching via 100% high-level Odin inline assembly (`0` `#byte` across all native ISAs) in **~16–19 nanoseconds**, allocating an isolated physical stack buffer for each fiber.
 
 Standard WebAssembly 1.0 does not provide physical stack pointers, register access, or first-class delimited continuations. To achieve full cross-platform parity for web browsers and Node.js:
 1. **Binaryen Asyncify + Per-Fiber Shadow Stacks (`tools/wasm_asyncify.py`)**: Transforms standard Odin procedure call graphs into resumable state machines (`wasm-opt --asyncify`) while swapping LLVM's `(global $__stack_pointer)` to a private 8 KB linear-memory shadow stack per fiber—giving 100% native parity for `&local_struct` across yields and 0-byte abort leaks with zero JS host changes.

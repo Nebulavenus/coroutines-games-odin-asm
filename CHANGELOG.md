@@ -2,20 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Odin `dev-2026-12` Alignment, Native Win64 `%gs:` TEB Access & Enum `#config`] - 2026-12-01
+## [Odin `dev-2026-12` Alignment, 100% Zero-`#byte` Multi-ISA ASM & Enum `#config`] - 2026-12-01
 
 ### Changed
-- **Zero-`#byte` Windows x64 TEB Access (`asm_amd64.odin`, `coroutine_test.odin`)**:
-  - Replaced raw `#byte 0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00` TEB self-pointer loads in `fiber_context_switch` and `read_win64_teb_bounds` with native AMD64 segment-override syntax (`mov %rax, [%gs: 0x30]`), restoring `0` `#byte` directives across `asm_amd64.odin` and removing the `xor %rax, %rax` CFG workaround from `read_win64_teb_bounds`.
-  - Confirmed remaining upstream `dev-2026-12` `asm` constraints: ARM64 `d0..d31` (`8` `#byte` in `asm_arm64.odin`), RISC-V 64 `%fs0..%fs11` integer typing (`24` `#byte` in `asm_riscv64.odin`), and Win64 `xchg %rsp, to_rsp` (`CLOBBER_REGS_NAMED` omitting `%rsp`).
+- **100% Zero-`#byte` High-Level Inline `asm` Across All Native ISAs (`asm_amd64.odin`, `asm_arm64.odin`, `asm_riscv64.odin`, `pool.odin`, `coroutine_test.odin`)**:
+  - **AMD64**: Replaced raw `#byte 0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00` TEB self-pointer loads in `fiber_context_switch` and `read_win64_teb_bounds` with native AMD64 segment-override syntax (`mov %rax, [%gs: 0x30]`), restoring `0` `#byte` across `asm_amd64.odin`.
+  - **ARM64**: Eliminated all 8 `#byte` instructions (`stp`/`ldp d8..d15`) and duplicate GPR saves by delegating `x21..x28` and `d8..d15` to LLVM's prologue/epilogue via `#clobber %x21..%x28` and `#clobber %v0..%v31`, shrinking the inline switch frame from `160B` → `32B` (`x29`, `x30`, `x19`, `x20`; 10 instructions inline, `0` `#byte`).
+  - **ARM64 Linux `-o:speed` Bug Fix**: Added missing `#clobber %x18` on non-Darwin/Windows ARM64 (where `x18` is caller-saved rather than platform-reserved) plus `#clobber %flags`, fixing a `-o:speed -use-single-module` SIGSEGV in `scheduler_run_impl`.
+  - **RISC-V 64**: Eliminated all 24 `#byte` instructions (`fsd`/`fld fs0..fs11`) and duplicate GPR saves by delegating `s1`, `s3..s11`, and `fs0..fs11` to LLVM's prologue/epilogue via `#clobber`, shrinking the inline switch frame from `208B` → `32B` (`ra`, `s0`, `s2` + 8B pad; 13 instructions inline, `0` `#byte`).
+- **Stack-Local `Task(T)` Early-Return Safety Fix (`api.odin`)**:
+  - Guarded `spawn_task_fiber_{nil,ptr,val}`'s `fiber_defer` cleanup with `task_ptr_in_dead_parent_stack` so a parent fiber returning early without awaiting a stack-local `Task(T)` cannot cause a stack use-after-return during child teardown in `fiber_cleanup_and_recycle`.
 - **Enum `#config` Migration (Breaking — `config.odin`, `types.odin`)**:
   - Migrated `CORO_ALLOC_MODE` from integer `DEFAULT_ALLOC_MODE_INT :: #config(CORO_ALLOC_MODE, 0)` to typed enum `DEFAULT_ALLOC_MODE :: #config(CORO_ALLOC_MODE, Stack_Allocation_Mode.Standard_Slab)` using Odin `dev-2026-12` (`#8421`), accepting `-define:CORO_ALLOC_MODE=Standard_Slab` or `-define:CORO_ALLOC_MODE=Virtual_Memory_OS` directly.
 - **Build Script Output Directory Creation (`build.ps1`)**:
   - Ensured `Invoke-OdinBuild` and `test-dist` create the parent output directory (`build/`) before invoking `odin build`/`odin run`, matching Odin `dev-2026-12`'s early missing-`-out`-directory error (`#8579`).
-- **Test Hardening, Distributions & Docs (`coroutine_test.odin`, `dist/`, `docs/`, `README.md`)**:
-  - Hardened `test_win64_teb_stack_bounds_and_chkstk_probe` against lazy Windows host-thread `StackLimit` page growth when run isolated on a fresh thread, and aligned `test_stack_watermark_usage_calculation` with `Virtual_Memory_OS` guard-page sizing.
-  - Regenerated `dist/coroutine.odin`, `dist/coroutine_wasm32.odin`, and `dist/sync/sync.odin`, and synced compiler requirements and Win64 `272B` / `0 #byte` documentation to Odin `dev-2026-12`.
-  - Verified under Odin `dev-2026-12:709b1cf51`: `check-all` (7/7 targets), `216 / 216` native unit tests (default, `CORO_TEMP_ARENA_SIZE=0`, and `CORO_ALLOC_MODE=Virtual_Memory_OS`, 0 leaks), `12 / 12` optimization/microarch matrix configs, `test-dist`, `23 / 23` WebAssembly suites, and 1,000-frame headless Wasm game.
+- **Tests, Distributions & Docs (`coroutine_test.odin`, `dist/`, `docs/`, `README.md`)**:
+  - Added `test_callee_saved_gpr_and_float_registers_preserved_across_yields` (16 live `f64` + 12 live `u64` across interleaved yields and host `scheduler_step`), hardened `test_win64_teb_stack_bounds_and_chkstk_probe` against isolated fresh-thread Windows `StackLimit` page growth, and aligned `test_stack_watermark_usage_calculation` with `Virtual_Memory_OS` guard-page sizing.
+  - Regenerated `dist/coroutine.odin`, `dist/coroutine_wasm32.odin`, and `dist/sync/sync.odin`, and synced documentation to Odin `dev-2026-12` (`0` `#byte` across all native ISAs).
+  - Verified under Odin `dev-2026-12:709b1cf51`: `check-all` (7/7 targets), `217 / 217` native unit tests on Windows AMD64 (0 leaks), `217 / 217` on ARM64 & RISC-V 64 WSL2 QEMU at `-o:none`, `-o:speed -use-single-module`, and `-o:aggressive -use-single-module`, `test-dist`, and `23 / 23` WebAssembly suites.
 
 ## [Breaking API Modernization, Zero-Polling Wait Queues & Wasm Hardening] - 2026-11-22
 

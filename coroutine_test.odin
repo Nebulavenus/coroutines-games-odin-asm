@@ -4362,6 +4362,7 @@ run_all_coroutine_tests :: proc(t: ^testing.T = nil, verbose := false) -> (passe
         { "test_async_future_typed_result_and_abort_cancellation", test_async_future_typed_result_and_abort_cancellation },
         { "test_structured_spawn_task_child_lifetime_and_stack_local", test_structured_spawn_task_child_lifetime_and_stack_local },
         { "test_spawn_from_fiber_with_scope_and_nilary_defer", test_spawn_from_fiber_with_scope_and_nilary_defer },
+        { "test_callee_saved_gpr_and_float_registers_preserved_across_yields", test_callee_saved_gpr_and_float_registers_preserved_across_yields },
     }
     total := len(tests)
     for test, i in tests {
@@ -7353,4 +7354,160 @@ test_spawn_from_fiber_with_scope_and_nilary_defer :: proc(t: ^testing.T) {
     testing.expect_value(t, ctx.child_val_ran, true)
     testing.expect_value(t, g_nilary_defer_hits, 11)
     testing.expect_value(t, scope_is_empty(&scope), true)
+}
+
+@(private="file")
+reg_test_seed_f64 :: #force_no_inline proc(base: f64, idx: int) -> f64 {
+    return base + f64(idx) * 1.125 + 0.0625
+}
+
+@(private="file")
+reg_test_seed_u64 :: #force_no_inline proc(base: u64, idx: int) -> u64 {
+    return (base * 0x9E37_79B9_7F4A_7C15) ~ (u64(idx) * 0xBF58_476D_1CE4_E5B9 + 0x1234_5678_9ABC_DEF0)
+}
+
+@(test)
+test_callee_saved_gpr_and_float_registers_preserved_across_yields :: proc(t: ^testing.T) {
+    sched: Scheduler
+    scheduler_init(&sched)
+    defer scheduler_destroy(&sched)
+
+    Reg_Ctx :: struct {
+        base_f:   f64,
+        base_u:   u64,
+        ok:       bool,
+        finished: bool,
+    }
+
+    worker :: proc(f: ^Fiber, c: ^Reg_Ctx) {
+        f0  := reg_test_seed_f64(c.base_f, 0)
+        f1  := reg_test_seed_f64(c.base_f, 1)
+        f2  := reg_test_seed_f64(c.base_f, 2)
+        f3  := reg_test_seed_f64(c.base_f, 3)
+        f4  := reg_test_seed_f64(c.base_f, 4)
+        f5  := reg_test_seed_f64(c.base_f, 5)
+        f6  := reg_test_seed_f64(c.base_f, 6)
+        f7  := reg_test_seed_f64(c.base_f, 7)
+        f8  := reg_test_seed_f64(c.base_f, 8)
+        f9  := reg_test_seed_f64(c.base_f, 9)
+        f10 := reg_test_seed_f64(c.base_f, 10)
+        f11 := reg_test_seed_f64(c.base_f, 11)
+        f12 := reg_test_seed_f64(c.base_f, 12)
+        f13 := reg_test_seed_f64(c.base_f, 13)
+        f14 := reg_test_seed_f64(c.base_f, 14)
+        f15 := reg_test_seed_f64(c.base_f, 15)
+
+        u0  := reg_test_seed_u64(c.base_u, 0)
+        u1  := reg_test_seed_u64(c.base_u, 1)
+        u2  := reg_test_seed_u64(c.base_u, 2)
+        u3  := reg_test_seed_u64(c.base_u, 3)
+        u4  := reg_test_seed_u64(c.base_u, 4)
+        u5  := reg_test_seed_u64(c.base_u, 5)
+        u6  := reg_test_seed_u64(c.base_u, 6)
+        u7  := reg_test_seed_u64(c.base_u, 7)
+        u8  := reg_test_seed_u64(c.base_u, 8)
+        u9  := reg_test_seed_u64(c.base_u, 9)
+        u10 := reg_test_seed_u64(c.base_u, 10)
+        u11 := reg_test_seed_u64(c.base_u, 11)
+
+        yield(f)
+        wait(f, 0.02)
+        yield(f)
+
+        ok := true
+        ok = ok && f0  == reg_test_seed_f64(c.base_f, 0)
+        ok = ok && f1  == reg_test_seed_f64(c.base_f, 1)
+        ok = ok && f2  == reg_test_seed_f64(c.base_f, 2)
+        ok = ok && f3  == reg_test_seed_f64(c.base_f, 3)
+        ok = ok && f4  == reg_test_seed_f64(c.base_f, 4)
+        ok = ok && f5  == reg_test_seed_f64(c.base_f, 5)
+        ok = ok && f6  == reg_test_seed_f64(c.base_f, 6)
+        ok = ok && f7  == reg_test_seed_f64(c.base_f, 7)
+        ok = ok && f8  == reg_test_seed_f64(c.base_f, 8)
+        ok = ok && f9  == reg_test_seed_f64(c.base_f, 9)
+        ok = ok && f10 == reg_test_seed_f64(c.base_f, 10)
+        ok = ok && f11 == reg_test_seed_f64(c.base_f, 11)
+        ok = ok && f12 == reg_test_seed_f64(c.base_f, 12)
+        ok = ok && f13 == reg_test_seed_f64(c.base_f, 13)
+        ok = ok && f14 == reg_test_seed_f64(c.base_f, 14)
+        ok = ok && f15 == reg_test_seed_f64(c.base_f, 15)
+
+        ok = ok && u0  == reg_test_seed_u64(c.base_u, 0)
+        ok = ok && u1  == reg_test_seed_u64(c.base_u, 1)
+        ok = ok && u2  == reg_test_seed_u64(c.base_u, 2)
+        ok = ok && u3  == reg_test_seed_u64(c.base_u, 3)
+        ok = ok && u4  == reg_test_seed_u64(c.base_u, 4)
+        ok = ok && u5  == reg_test_seed_u64(c.base_u, 5)
+        ok = ok && u6  == reg_test_seed_u64(c.base_u, 6)
+        ok = ok && u7  == reg_test_seed_u64(c.base_u, 7)
+        ok = ok && u8  == reg_test_seed_u64(c.base_u, 8)
+        ok = ok && u9  == reg_test_seed_u64(c.base_u, 9)
+        ok = ok && u10 == reg_test_seed_u64(c.base_u, 10)
+        ok = ok && u11 == reg_test_seed_u64(c.base_u, 11)
+
+        c.ok = ok
+        c.finished = true
+    }
+
+    c1 := Reg_Ctx{base_f = 100.0, base_u = 11}
+    c2 := Reg_Ctx{base_f = 700.0, base_u = 97}
+    spawn(&sched, worker, &c1, name = "Reg Worker 1")
+    spawn(&sched, worker, &c2, name = "Reg Worker 2")
+
+    hf0 := reg_test_seed_f64(42.0, 0)
+    hf1 := reg_test_seed_f64(42.0, 1)
+    hf2 := reg_test_seed_f64(42.0, 2)
+    hf3 := reg_test_seed_f64(42.0, 3)
+    hf4 := reg_test_seed_f64(42.0, 4)
+    hf5 := reg_test_seed_f64(42.0, 5)
+    hf6 := reg_test_seed_f64(42.0, 6)
+    hf7 := reg_test_seed_f64(42.0, 7)
+    hf8 := reg_test_seed_f64(42.0, 8)
+    hf9 := reg_test_seed_f64(42.0, 9)
+    hf10 := reg_test_seed_f64(42.0, 10)
+    hf11 := reg_test_seed_f64(42.0, 11)
+
+    hu0 := reg_test_seed_u64(55, 0)
+    hu1 := reg_test_seed_u64(55, 1)
+    hu2 := reg_test_seed_u64(55, 2)
+    hu3 := reg_test_seed_u64(55, 3)
+    hu4 := reg_test_seed_u64(55, 4)
+    hu5 := reg_test_seed_u64(55, 5)
+    hu6 := reg_test_seed_u64(55, 6)
+    hu7 := reg_test_seed_u64(55, 7)
+    hu8 := reg_test_seed_u64(55, 8)
+    hu9 := reg_test_seed_u64(55, 9)
+
+    for _ in 0 ..< 10 {
+        if !scheduler_step(&sched, 0.01) do break
+    }
+
+    testing.expect_value(t, c1.finished, true)
+    testing.expect_value(t, c1.ok, true)
+    testing.expect_value(t, c2.finished, true)
+    testing.expect_value(t, c2.ok, true)
+
+    testing.expect_value(t, hf0,  reg_test_seed_f64(42.0, 0))
+    testing.expect_value(t, hf1,  reg_test_seed_f64(42.0, 1))
+    testing.expect_value(t, hf2,  reg_test_seed_f64(42.0, 2))
+    testing.expect_value(t, hf3,  reg_test_seed_f64(42.0, 3))
+    testing.expect_value(t, hf4,  reg_test_seed_f64(42.0, 4))
+    testing.expect_value(t, hf5,  reg_test_seed_f64(42.0, 5))
+    testing.expect_value(t, hf6,  reg_test_seed_f64(42.0, 6))
+    testing.expect_value(t, hf7,  reg_test_seed_f64(42.0, 7))
+    testing.expect_value(t, hf8,  reg_test_seed_f64(42.0, 8))
+    testing.expect_value(t, hf9,  reg_test_seed_f64(42.0, 9))
+    testing.expect_value(t, hf10, reg_test_seed_f64(42.0, 10))
+    testing.expect_value(t, hf11, reg_test_seed_f64(42.0, 11))
+
+    testing.expect_value(t, hu0, reg_test_seed_u64(55, 0))
+    testing.expect_value(t, hu1, reg_test_seed_u64(55, 1))
+    testing.expect_value(t, hu2, reg_test_seed_u64(55, 2))
+    testing.expect_value(t, hu3, reg_test_seed_u64(55, 3))
+    testing.expect_value(t, hu4, reg_test_seed_u64(55, 4))
+    testing.expect_value(t, hu5, reg_test_seed_u64(55, 5))
+    testing.expect_value(t, hu6, reg_test_seed_u64(55, 6))
+    testing.expect_value(t, hu7, reg_test_seed_u64(55, 7))
+    testing.expect_value(t, hu8, reg_test_seed_u64(55, 8))
+    testing.expect_value(t, hu9, reg_test_seed_u64(55, 9))
 }

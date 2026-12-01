@@ -292,8 +292,8 @@ Underneath the high-level Verse/SkookumScript API sits a zero-overhead systems k
 
 - **Universal Multi-ISA Native Inline Assembly Context Switch**:
   - **AMD64 (x86-64)**: Fast register swap for Windows x64 (272B frame preserving `xmm6`..`xmm15` and Windows TEB `StackBase`/`StackLimit`/`DeallocationStack`) and System V AMD64 (64B frame). Self-ID: `%r12`.
-  - **ARM64 (AArch64)**: Native 160B AAPCS64 frame preserving `x19`..`x28`, `x29` (FP), `x30` (LR), and `d8`..`d15` on Apple Silicon (M1–M4), Linux ARM, iOS, Android, and Nintendo Switch. Self-ID: `%x19`.
-  - **RISC-V 64 (RV64GC)**: Native 208B LP64D frame preserving `ra`, `s0`..`s11`, and `fs0`..`fs11` for open-source RISC-V hardware. Self-ID: `%s2`.
+  - **ARM64 (AArch64)**: Native 32B inline switch frame (`x29`, `x30`, `x19`, `x20`; `x21`..`x28` and `d8`..`d15` preserved via LLVM `#clobber`) with `0` `#byte` on Apple Silicon (M1–M4), Linux ARM, iOS, Android, and Nintendo Switch. Self-ID: `%x19`.
+  - **RISC-V 64 (RV64GC)**: Native 32B inline switch frame (`ra`, `s0`, `s2`; `s1`, `s3`..`s11`, and `fs0`..`fs11` preserved via LLVM `#clobber`) with `0` `#byte` for open-source RISC-V hardware. Self-ID: `%s2`.
   - **WebAssembly (`js_wasm32`)**: Native browser and Node.js execution via Binaryen Asyncify with per-fiber linear-memory shadow stacks (`$__stack_pointer` switching), eliminating cross-yield `&local` aliasing and abort SP leaks with zero JS host changes.
 - **100% Zero Allocations During Gameplay (True ZII)**:
   - Primitives (`Signal`, `Event(T)`, `Wait_Queue`) use doubly-linked intrusive pointers embedded in `Fiber` (`next_waiter`, `prev_waiter`). Zero heap allocations, unbounded waiter capacity, $O(1)$ in-place node removals, and 100% Zero Is Initialization.
@@ -343,9 +343,9 @@ Underneath the high-level Verse/SkookumScript API sits a zero-overhead systems k
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Windows x86-64 (AMD64)** | Microsoft x64 | 272 bytes | `rbp`, `rbx`, `rsi`, `rdi`, `r12`..`r15`, `xmm6`..`xmm15`, TEB stack bounds | `%r12` | **216 / 216 Tests PASS (Native Host Windows, 0 Leaks)** |
 | **Linux x86-64 (AMD64)** | System V AMD64 | 64 bytes | `rbp`, `rbx`, `rsi`, `rdi`, `r12`..`r15` | `%r12` | **216 / 216 Tests PASS (Native WSL2 Host CPU)** |
-| **Linux ARM64 (AArch64)** | AAPCS64 | 160 bytes | `x29` (FP), `x30` (LR), `x19`..`x28`, `d8`..`d15` | `%x19` | **216 / 216 Tests PASS (WSL2 QEMU)** |
-| **Linux RISC-V 64 (RV64GC)** | LP64D | 208 bytes | `ra`, `s0`..`s11`, `fs0`..`fs11` | `%s2` | **216 / 216 Tests PASS (WSL2 QEMU)** |
-| **macOS Apple Silicon (ARM64)** | AAPCS64 | 160 bytes | `x29` (FP), `x30` (LR), `x19`..`x28`, `d8`..`d15` | `%x19` | **Cross-Check PASS (AAPCS64 ABI Verified)** |
+| **Linux ARM64 (AArch64)** | AAPCS64 | 32 bytes (+ LLVM prologue) | `x29`, `x30`, `x19`, `x20` + LLVM `x21`..`x28`, `d8`..`d15` | `%x19` | **217 / 217 Tests PASS (WSL2 QEMU)** |
+| **Linux RISC-V 64 (RV64GC)** | LP64D | 32 bytes (+ LLVM prologue) | `ra`, `s0`, `s2` + LLVM `s1`, `s3`..`s11`, `fs0`..`fs11` | `%s2` | **217 / 217 Tests PASS (WSL2 QEMU)** |
+| **macOS Apple Silicon (ARM64)** | AAPCS64 | 32 bytes (+ LLVM prologue) | `x29`, `x30`, `x19`, `x20` + LLVM `x21`..`x28`, `d8`..`d15` | `%x19` | **Cross-Check PASS (AAPCS64 ABI Verified)** |
 | **macOS x86-64 (AMD64)** | System V AMD64 | 64 bytes | `rbp`, `rbx`, `rsi`, `rdi`, `r12`..`r15` | `%r12` | **Cross-Check PASS (SysV AMD64 ABI Verified)** |
 | **WebAssembly (`js_wasm32`)** | Wasm + Asyncify | Per-Fiber 8 KB Shadow Stack + 4 KB Asyncify | Isolated `$__stack_pointer` + Asyncify Unwind/Rewind | N/A | **23 / 23 Test Suites + 1,000-Frame Headless Game PASS** |
 

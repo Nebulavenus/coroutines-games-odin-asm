@@ -1508,6 +1508,17 @@ spawn_task_sched_val :: proc(
     return h
 }
 
+@(private="file")
+task_ptr_in_dead_parent_stack :: proc(child: ^Fiber, task_ptr: rawptr) -> bool {
+    if child == nil || child.parent == nil || task_ptr == nil do return false
+    parent := child.parent
+    if parent.status != .Completed && parent.status != .Failed do return false
+    if parent.stack_base == nil do return false
+    addr := uintptr(task_ptr)
+    base := uintptr(parent.stack_base)
+    return addr >= base && addr < base + uintptr(parent.stack_size)
+}
+
 spawn_task_fiber_nil :: proc(
     f: ^Fiber,
     task: ^Task($R),
@@ -1522,9 +1533,12 @@ spawn_task_fiber_nil :: proc(
     }
     task_init(task)
     h := branch_scoped_desc(f, branch_val(proc(child: ^Fiber, p: Task_Wrapper_Payload) {
-        fiber_defer(child, proc(tk: ^Task(R)) {
-            task_fail_sched(nil, tk)
-        }, p.task)
+        fiber_defer(child, proc(c: ^Fiber) {
+            payload := (^Task_Wrapper_Payload)(&c.payload_storage[0])
+            if !task_ptr_in_dead_parent_stack(c, payload.task) {
+                task_fail_sched(nil, payload.task)
+            }
+        }, child)
         res := p.fn(child)
         fiber_defer_cancel(child)
         task_complete(child, p.task, res)
@@ -1549,9 +1563,12 @@ spawn_task_fiber_ptr :: proc(
     }
     task_init(task)
     h := branch_scoped_desc(f, branch_val(proc(child: ^Fiber, p: Task_Wrapper_Payload) {
-        fiber_defer(child, proc(tk: ^Task(R)) {
-            task_fail_sched(nil, tk)
-        }, p.task)
+        fiber_defer(child, proc(c: ^Fiber) {
+            payload := (^Task_Wrapper_Payload)(&c.payload_storage[0])
+            if !task_ptr_in_dead_parent_stack(c, payload.task) {
+                task_fail_sched(nil, payload.task)
+            }
+        }, child)
         res := p.fn(child, p.data)
         fiber_defer_cancel(child)
         task_complete(child, p.task, res)
@@ -1577,9 +1594,12 @@ spawn_task_fiber_val :: proc(
     #assert(size_of(Task_Wrapper_Payload) <= FIBER_PAYLOAD_SIZE, "spawn_task_fiber_val: payload exceeds FIBER_PAYLOAD_SIZE (128 bytes)")
     task_init(task)
     h := branch_scoped_desc(f, branch_val(proc(child: ^Fiber, p: Task_Wrapper_Payload) {
-        fiber_defer(child, proc(tk: ^Task(R)) {
-            task_fail_sched(nil, tk)
-        }, p.task)
+        fiber_defer(child, proc(c: ^Fiber) {
+            payload := (^Task_Wrapper_Payload)(&c.payload_storage[0])
+            if !task_ptr_in_dead_parent_stack(c, payload.task) {
+                task_fail_sched(nil, payload.task)
+            }
+        }, child)
         res := p.fn(child, p.data)
         fiber_defer_cancel(child)
         task_complete(child, p.task, res)

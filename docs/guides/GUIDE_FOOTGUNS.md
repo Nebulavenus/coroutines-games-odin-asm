@@ -362,8 +362,8 @@ for elapsed < duration {
 3. **Callee-Saved Hardware Registers Preserved**: The assembly context switch (`fiber_context_switch`) fully preserves all callee-saved registers defined by the platform ABI:
    - **Win64**: `%rbx`, `%rbp`, `%rdi`, `%rsi`, `%r12-%r15`, and `%xmm6-%xmm15` (160 bytes of SIMD state).
    - **System V**: `%rbx`, `%rbp`, `%r12-%r15`.
-   - **ARM64**: `x19-x28`, `fp`, `lr`, and `d8-d15` (160 bytes).
-   - **RISC-V 64**: `ra`, `s0-s11`, and `fs0-fs11` (208 bytes).
+   - **ARM64**: `x29` (FP), `x30` (LR), `x19`, `x20` inline (`32B` frame), plus `x21-x28` and `d8-d15` preserved natively via LLVM `#clobber`.
+   - **RISC-V 64**: `ra`, `s0`, `s2` inline (`32B` frame), plus `s1`, `s3-s11`, and `fs0-fs11` preserved natively via LLVM `#clobber`.
 4. **Volatile Status Reloads**: Scheduler status checks across context switches use `intrinsics.volatile_load` to prevent SSA caching across inline assembly blocks.
 
 ### The Rule

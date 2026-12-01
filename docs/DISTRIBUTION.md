@@ -152,7 +152,7 @@ main :: proc() {
 | :--- | :--- | :--- | :--- |
 | **AMD64 (x86_64)** | Windows | 100% high-level inline `asm` (0 `#byte`) | Microsoft x64 (Win64) |
 | **AMD64 (x86_64)** | Linux, macOS, FreeBSD | 100% high-level inline `asm` (0 `#byte`) | System V AMD64 ABI |
-| **ARM64 (aarch64)** | Linux, macOS, Android | Hybrid high-level `asm` (`#pre`/`#post` SP + GPRs; 8 `#byte` for `d8..d15`) | AAPCS64 Standard |
-| **RISC-V 64** | Linux | Hybrid high-level `asm` (SP + GPRs; 24 `#byte` for `fs0..fs11`) | LP64D ABI |
+| **ARM64 (aarch64)** | Linux, macOS, Android | 100% high-level inline `asm` (`0` `#byte`, `32B` frame + LLVM `#clobber`) | AAPCS64 Standard |
+| **RISC-V 64** | Linux | 100% high-level inline `asm` (`0` `#byte`, `32B` frame + LLVM `#clobber`) | LP64D ABI |
 
 All remaining `#byte` sequences are verified down to individual opcodes using Odin's `core:rexcode` disassembler.

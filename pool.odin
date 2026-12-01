@@ -414,11 +414,10 @@ fiber_synthesize_initial_stack :: proc(fiber: ^Fiber) {
                 fiber.saved_sp = rawptr(sp)
             }
         } else when ODIN_ARCH == .arm64 {
-            // ARM64 AAPCS64 frame (160B):
-            // sp + 0..95:  x29, x30 (LR), x19 (fiber), x20..x28
-            // sp + 96..159: d8..d15
-            sp := top - 160
-            mem.zero(rawptr(sp), 160)
+            // ARM64 AAPCS64 inline frame (32B; x21..x28 and d8..d15 preserved via LLVM #clobber):
+            // sp + 0..31: x29 (FP), x30 (LR), x19 (fiber), x20
+            sp := top - 32
+            mem.zero(rawptr(sp), 32)
 
             sp_words := ([^]rawptr)(rawptr(sp))
             sp_words[0] = nil                            // x29 (FP)
@@ -427,17 +426,15 @@ fiber_synthesize_initial_stack :: proc(fiber: ^Fiber) {
 
             fiber.saved_sp = rawptr(sp)
         } else when ODIN_ARCH == .riscv64 {
-            // RISC-V 64 LP64D frame (208B):
-            // sp + 0..103:  ra, s0, s1, s2 (fiber), s3..s11
-            // sp + 104..199: fs0..fs11 (+ 8B pad)
-            sp := top - 208
-            mem.zero(rawptr(sp), 208)
+            // RISC-V 64 LP64D inline frame (32B; s1, s3..s11 and fs0..fs11 preserved via LLVM #clobber):
+            // sp + 0..31: ra, s0 (FP), s2 (fiber), 8B alignment pad
+            sp := top - 32
+            mem.zero(rawptr(sp), 32)
 
             sp_words := ([^]rawptr)(rawptr(sp))
             sp_words[0] = rawptr(fiber_trampoline_entry) // ra
             sp_words[1] = nil                            // s0 (fp)
-            sp_words[2] = nil                            // s1
-            sp_words[3] = rawptr(fiber)                  // s2
+            sp_words[2] = rawptr(fiber)                  // s2
 
             fiber.saved_sp = rawptr(sp)
         }

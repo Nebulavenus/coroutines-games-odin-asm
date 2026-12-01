@@ -19,15 +19,13 @@ This technical document details the low-level hardware mechanics, inline assembl
 │                   │ Servers, Steam Deck      │ SysV:   64B (6 GPRs + RET + Pad)         │
 │                   │                          │ Self-ID: %r12                            │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
-│ 2. ARM64 (AArch64)│ Apple Silicon (M1–M4),   │ 160B Frame (16-byte aligned):            │
-│                   │ Linux ARM, Android, iOS, │ • 10 GPRs (x19–x28) + FP (x29) + LR (x30)│
-│                   │ Switch, Win on ARM       │ • 8 SIMD/Float (d8–d15)                  │
-│                   │                          │ Self-ID: %x19                            │
+│ 2. ARM64 (AArch64)│ Apple Silicon (M1–M4),   │ 32B Inline Frame + LLVM #clobber (0 #byte)│
+│                   │ Linux ARM, Android, iOS, │ • Inline: FP (x29), LR (x30), x19, x20   │
+│                   │ Switch, Win on ARM       │ • LLVM: x21–x28, d8–d15; Self-ID: %x19   │
 ├───────────────────┼──────────────────────────┼──────────────────────────────────────────┤
-│ 3. RISC-V 64      │ Linux RISC-V, SBCs,      │ 208B Frame (16-byte aligned):            │
-│    (RV64GC)       │ VisionFive, Emulators    │ • 13 GPRs (ra, s0–s11)                   │
-│                   │                          │ • 12 FPRs (fs0–fs11)                     │
-│                   │                          │ Self-ID: %s2 (x18)                       │
+│ 3. RISC-V 64      │ Linux RISC-V, SBCs,      │ 32B Inline Frame + LLVM #clobber (0 #byte)│
+│    (RV64GC)       │ VisionFive, Emulators    │ • Inline: ra, s0 (fp), s2 (+ 8B pad)     │
+│                   │                          │ • LLVM: s1, s3–s11, fs0–fs11; ID: %s2    │
 └───────────────────┴──────────────────────────┴──────────────────────────────────────────┘
 ```
 
@@ -77,29 +75,28 @@ When switching between fibers:
 
 ---
 
-### B. ARM64 (AAPCS64 Standard ABI)
+### B. ARM64 (AAPCS64 Standard ABI — 0 `#byte`)
 
 | Register Class | Registers Preserved | Size | Engine Preservation Strategy |
 | :--- | :--- | :--- | :--- |
 | **Stack Pointer** | `%sp` (16-byte aligned) | 8B | Hardware enforced 16-byte aligned accesses |
-| **Frame / Link Regs** | `%x29` (FP) + `%x30` (LR / Return Address) | 16B | Stored / loaded via `stp`/`ldp x29, x30, [sp, #0]` |
-| **Callee-Saved GPRs** | `%x19` through `%x28` (10 registers) | 80B | Stored / loaded in pairs via `stp`/`ldp` |
-| **Callee-Saved SIMD** | `%d8` through `%d15` (8 registers) | 64B | Stored / loaded in pairs via `stp`/`ldp` |
-| **Total Frame Size** | **160 Bytes** | 160B | `stp %x29, %x30, #pre [%sp - 160]` / `ldp %x29, %x30, #post [%sp + 160]` |
+| **Frame / Link Regs** | `%x29` (FP) + `%x30` (LR / Return Address) | 16B | Stored / loaded via `stp`/`ldp %x29, %x30, #pre/#post [%sp -/+ 32]` |
+| **Self-ID + Pair** | `%x19` (Self-ID) + `%x20` | 16B | Stored / loaded via `stp`/`ldp %x19, %x20, [%sp + 16]` |
+| **Other Callee-Saved GPR/SIMD** | `%x21`–`%x28`, `%d8`–`%d15` | LLVM frame | Delegated to LLVM prologue/epilogue via `#clobber %x21..%x28`, `#clobber %v0..%v31` (+ `#clobber %x18` on non-Darwin/Windows, `#clobber %flags`) |
+| **Inline Frame Size** | **32 Bytes** | 32B | Strictly 16-byte aligned; 10 instructions inline (`0` `#byte`) |
 | **Self-Identity Register** | `%x19` | 8B | Extracted via high-level inline `get_x19_reg()` |
 
 ---
 
-### C. RISC-V 64 (RV64GC / LP64D ABI)
+### C. RISC-V 64 (RV64GC / LP64D ABI — 0 `#byte`)
 
 | Register Class | Registers Preserved | Size | Engine Preservation Strategy |
 | :--- | :--- | :--- | :--- |
 | **Stack Pointer** | `%sp` (`x2`, 16-byte aligned) | 8B | 16-byte aligned frame offset |
-| **Return Address** | `%ra` (`x1`) | 8B | Stored / loaded via `sd`/`ld ra, 0(sp)` |
-| **Callee-Saved GPRs** | `%s0` (`x8`/fp), `%s1` (`x9`), `%s2`–`%s11` (`x18`–`x27`) | 96B | Stored / loaded via `sd`/`ld` |
-| **Callee-Saved FPRs** | `%fs0`–`%fs1` (`f8`–`f9`), `%fs2`–`%fs11` (`f18`–`f27`) | 96B | Stored / loaded via `fsd`/`fld` |
-| **Alignment Pad** | 1 slot (8 bytes) | 8B | Padded to 208B for strict 16-byte alignment |
-| **Total Frame Size** | **208 Bytes** | 208B | `addi sp, sp, -208` / `addi sp, sp, 208` |
+| **Return / Frame / Self-ID** | `%ra` (`x1`), `%s0` (`x8`/fp), `%s2` (`x18`) | 24B | Stored / loaded via `sd`/`ld` at `[%sp + 0/8/16]` |
+| **Other Callee-Saved GPR/FPR** | `%s1`, `%s3`–`%s11`, `%fs0`–`%fs11` | LLVM frame | Delegated to LLVM prologue/epilogue via `#clobber` |
+| **Alignment Pad** | 1 slot (8 bytes) | 8B | Padded to 32B for strict 16-byte alignment |
+| **Inline Frame Size** | **32 Bytes** | 32B | `addi %sp, %sp, -32` / `addi %sp, %sp, 32`; 13 instructions inline (`0` `#byte`) |
 | **Self-Identity Register** | `%s2` (`x18`) | 8B | Extracted via high-level inline `get_s2_reg()` |
 
 ---
@@ -151,16 +148,15 @@ When a fiber is acquired from the pool, `fiber_synthesize_initial_stack` sets up
 * `top - 112..88`: Windows TEB `StackBase`, `StackLimit`, `DeallocationStack` (+ 8B pad).
 * `top - 272`: Zeroed XMM6..XMM15 storage (160B).
 
-### ARM64 Frame (160B)
+### ARM64 Frame (32B)
 * `sp + 0`: `x29 = nil`, `x30 = rawptr(fiber_trampoline_entry)` (LR).
 * `sp + 16`: `x19 = rawptr(fiber)`, `x20 = nil`.
-* `sp + 32..144`: Zeroed GPRs and SIMD registers.
 
-### RISC-V 64 Frame (208B)
+### RISC-V 64 Frame (32B)
 * `sp + 0`: `ra = rawptr(fiber_trampoline_entry)`.
-* `sp + 8`: `s0 = nil`, `sp + 16`: `s1 = nil`.
-* `sp + 24`: `s2 = rawptr(fiber)`.
-* `sp + 32..192`: Zeroed GPRs and FPRs.
+* `sp + 8`: `s0 = nil` (FP).
+* `sp + 16`: `s2 = rawptr(fiber)`.
+* `sp + 24`: 8-byte alignment pad.
 
 ---
 

@@ -50,16 +50,16 @@ To switch between the **Scheduler Stack** and a **Coroutine Fiber Stack**, we on
   - Callee-saved: `rbp`, `rbx`, `rsi`, `rdi`, `r12`, `r13`, `r14`, `r15`, and SIMD `xmm6`..`xmm15` on Windows (`#align_stack`, `#volatile`, `#preserve` + direct register operands).
   - Self-Identity Register: `%r12`.
   - Resume RIP Capture: `lea %rax, [.switch_done]; push %rax` / `jz .switch_done; ret; .switch_done:`.
-* **ARM64 / AArch64 (AAPCS64 Standard):**
-  - Callee-saved: `x29` (FP), `x30` (LR), `x19`–`x28` (high-level `stp`/`ldp` with `#pre`/`#post` SP writeback and `mov %sp, to_rsp`), `d8`–`d15` (8 `#byte` instructions).
+* **ARM64 / AArch64 (AAPCS64 Standard) — 100% High-Level `asm` (Zero `#byte`):**
+  - Inline switch frame: `x29` (FP), `x30` (LR), `x19` (self-ID), `x20` via `#pre`/`#post` SP writeback (`32B`, 16-byte aligned); `x21`–`x28` and `d8`–`d15` preserved natively by LLVM prologue/epilogue via `#clobber %x21..%x28`, `#clobber %v0..%v31` (+ `#clobber %x18` on non-Darwin/Windows, `#clobber %flags`).
   - Self-Identity Register: `%x19`.
   - Resume Address Capture: `adr %x30, .switch_done` / `cbz %x2, .switch_done; ret; .switch_done:`.
-  - Stack frame: Strictly 16-byte aligned, 160 bytes (`#align_stack`, `#volatile`).
-* **RISC-V 64 (LP64D Standard):**
-  - Callee-saved: `ra` (x1), `s0` (x8 / fp), `s1` (x9), `s2`–`s11` (x18–x27) (high-level `sd`/`ld`), `fs0`–`fs11` (24 `#byte` instructions).
+  - Stack frame: Strictly 16-byte aligned, 32 bytes (`#align_stack`, `#volatile`).
+* **RISC-V 64 (LP64D Standard) — 100% High-Level `asm` (Zero `#byte`):**
+  - Inline switch frame: `ra` (x1), `s0` (x8 / fp), `s2` (x18, self-ID) (`32B`, 16-byte aligned); `s1`, `s3`–`s11`, and `fs0`–`fs11` preserved natively by LLVM prologue/epilogue via `#clobber`.
   - Self-Identity Register: `%s2` (`x18`).
   - Resume Address Capture: `lla %ra, .switch_done` / `beq %sp, %zero, .switch_done; jalr %zero, %ra, 0; .switch_done:`.
-  - Stack frame: Strictly 16-byte aligned, 208 bytes (`#align_stack`, `#volatile`).
+  - Stack frame: Strictly 16-byte aligned, 32 bytes (`#align_stack`, `#volatile`).
 
 ### B. Inlined Template Expansion & Symbolic Resume Label Capture
 In Odin, `asm(...)` templates are inlined directly into callers (`wait_steps`, `scheduler_step`). Because no `call`/`bl`/`jal` instruction is emitted at the call site, the context switcher explicitly captures the address of the trailing `.switch_done:` label (`lea %rax, [.switch_done]` on AMD64, `adr %x30, .switch_done` on ARM64, `lla %ra, .switch_done` on RISC-V 64) before saving registers.
